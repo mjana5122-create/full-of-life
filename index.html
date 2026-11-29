@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4eee8">
+  <meta name="description" content="A gentle, personal space to notice, plan, and remember a life full of meaning.">
+  <title>Full of Life</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=9">
+  <script src="app.js?v=8" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#today" data-tab-link="today" aria-label="Full of Life home">
+        <img class="brand-mark" src="./pixel-avatar.png?v=2" alt="Your pixel portrait" width="64" height="64">
+        <span class="brand-name">full of <b>life</b></span>
+      </a>
+      <div class="topbar-right">
+        <span id="header-date" class="header-date"></span>
+        <button class="profile-trigger" type="button" data-action="open-profile" aria-label="Open profile">
+          <span id="profile-avatar" class="avatar avatar-small">FL</span>
+          <span class="profile-label">Profile</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="main-content" tabindex="-1" aria-live="polite"></main>
+
+    <nav class="bottom-nav" aria-label="Main navigation">
+      <button type="button" data-tab="today" class="nav-item is-active" aria-current="page">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#292633" d="M6 0h4v2h2v2h2v2h2v4h-2v2h-2v2h-2v2H6v-2H4v-2H2v-2H0V6h2V4h2V2h2z"/><path fill="#f4c453" d="M6 2h4v2h2v2h2v4h-2v2h-2v2H6v-2H4v-2H2V6h2V4h2z"/><path fill="#ef6a3f" d="M6 5h4v2h2v2h-2v2H6V9H4V7h2z"/></svg></span><span>Today</span>
+      </button>
+      <button type="button" data-tab="calendar" class="nav-item">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#292633" d="M3 1h2v2h6V1h2v2h2v12H1V3h2z"/><path fill="#fffdf8" d="M3 5h10v8H3z"/><path fill="#ef6a3f" d="M3 4h10v2H3z"/><path fill="#96a8fe" d="M5 7h2v2H5zm4 0h2v2H9zm-4 3h2v2H5zm4 0h2v2H9z"/></svg></span><span>Calendar</span>
+      </button>
+      <button type="button" data-tab="journal" class="nav-item">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#292633" d="M2 1h12v14H2zM0 3h2v2H0zm0 4h2v2H0zm0 4h2v2H0z"/><path fill="#96a8fe" d="M4 3h8v10H4z"/><path fill="#fffdf8" d="M6 5h5v1H6zm0 3h5v1H6zm0 3h3v1H6z"/></svg></span><span>Journal</span>
+      </button>
+      <button type="button" data-tab="goals" class="nav-item">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#292633" d="M6 0h4v2h2v2h2v2h2v4h-2v2h-2v2h-2v2H6v-2H4v-2H2v-2H0V6h2V4h2V2h2z"/><path fill="#fffdf8" d="M6 2h4v2h2v2h2v4h-2v2h-2v2H6v-2H4v-2H2V6h2V4h2z"/><path fill="#96a8fe" d="M7 4h2v2h2v2h-2v2H7V8H5V6h2z"/><path fill="#ef6a3f" d="M7 6h2v2H7z"/></svg></span><span>Goals</span>
+      </button>
+      <button type="button" data-tab="explore" class="nav-item">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="#292633" d="M6 0h4v2h2v2h2v2h2v4h-2v2h-2v2h-2v2H6v-2H4v-2H2v-2H0V6h2V4h2V2h2z"/><path fill="#f4c453" d="M6 2h4v2h2v2h2v4h-2v2h-2v2H6v-2H4v-2H2V6h2V4h2z"/><path fill="#ef6a3f" d="M7 4h2v3h3v2H9v3H7V9H4V7h3z"/></svg></span><span>Explore</span>
+      </button>
+    </nav>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <input id="upload-input" class="visually-hidden" type="file" accept="image/*" aria-label="Choose an image">
+  </div>
+</body>
+</html>

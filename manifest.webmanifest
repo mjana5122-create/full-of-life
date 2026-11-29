@@ -1,0 +1,13 @@
+{
+  "name": "Full of Life",
+  "short_name": "Full of Life",
+  "description": "A gentle space to plan, notice, and remember.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4eee8",
+  "theme_color": "#f4eee8",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
