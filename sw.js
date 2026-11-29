@@ -1,4 +1,4 @@
-const CACHE_NAME = 'full-of-life-v11';
+const CACHE_NAME = 'full-of-life-v12';
 const APP_SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon.svg', './pixel-avatar.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));

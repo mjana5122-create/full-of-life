@@ -610,6 +610,16 @@ input, textarea, select { border-radius: 3px; background: #fffdf8; }
 .spotify-steps li + li { margin-top:7px; }
 .spotify-steps a { color:#214eaa; font-weight:700; }
 .photo-storage-note { margin:14px 0 0; line-height:1.5; }
+.workout-exercise-list { display:grid; gap:12px; margin:16px 0; }
+.workout-exercise { min-width:0; padding:14px; border:1px dashed rgba(39,35,42,.45); background:#fffdf8; box-shadow:2px 3px 0 rgba(39,35,42,.1); }
+.workout-exercise legend { padding:3px 8px; background:#96a8fe; border:1px solid var(--ink); font-size:.78rem; font-weight:800; text-transform:uppercase; letter-spacing:.07em; }
+.workout-exercise > input { width:100%; margin:5px 0 12px; }
+.workout-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+.workout-fields label { display:grid; gap:5px; font-size:.88rem; font-weight:700; }
+.workout-fields input { width:100%; min-width:0; }
+.workout-session { margin-top:12px; padding:14px; background:#fffdf8; border:1px solid rgba(39,35,42,.45); box-shadow:2px 3px 0 rgba(39,35,42,.1); }
+.workout-session ul { padding-left:20px; line-height:1.6; }
+@media (max-width:430px) { .workout-fields { grid-template-columns:1fr; } }
 @media (max-width:600px) {
   .designer-plan-heading { display:block; }
   .plan-stamp { display:inline-block; margin-top:12px; }
