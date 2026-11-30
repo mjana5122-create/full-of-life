@@ -1,4 +1,4 @@
-const CACHE_NAME = 'full-of-life-v25';
+const CACHE_NAME = 'full-of-life-v26';
 const APP_SHELL = ['./', './index.html', './styles.css', './app.js', './stickers.js', './manifest.webmanifest', './icon.svg', './pixel-avatar.png'];
 self.addEventListener('install', event => {
   // cache: 'reload' skips the browser's HTTP cache, so a new version never stores old files.

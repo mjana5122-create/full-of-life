@@ -528,3 +528,11 @@ body[data-mood="calm"] .pixel-sticker, body[data-mood="sad"] .pixel-sticker, bod
 .toggle-row { display: flex; gap: 8px; align-items: center; font-weight: 700; }
 .reflect-quote { margin: 10px 0; padding: 10px 14px; border-left: 4px solid var(--tomato); background: var(--apricot); border-radius: 0 var(--round-md) var(--round-md) 0; font-style: italic; line-height: 1.5; }
 .focus-card .scribble { white-space: normal; text-align: right; }
+
+/* ---------- Backup, restore and sample mode ---------- */
+.field .toggle-row input[type="checkbox"], .field .toggle-row input[type="radio"] { width: 20px; min-height: 20px; height: 20px; padding: 0; flex: 0 0 auto; accent-color: var(--tomato); }
+.restore-choice .toggle-row { align-items: flex-start; font-weight: 600; line-height: 1.45; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: var(--round-md); background: rgba(255,255,255,.7); }
+.restore-choice .toggle-row input { margin-top: 2px; }
+.backup-reminder { margin: 0 0 16px; }
+.backup-reminder p { margin: 0 0 9px; }
+.sample-card .button-row { margin-top: 12px; }
