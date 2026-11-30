@@ -55,7 +55,7 @@
   const today = dateInCairo();
   const initialState = {
     activeTab: 'today', selectedDate: today, profile: { birthday: '2004-12-23', photoId: null, spotifyClientId: '', movementOptions: [], meTimeOptions: [] },
-    days: {}, periods: {}, goals: [], goalCheckins: [], workoutSessions: [], designerPlan: { weekOne: [] }, designerSteps: [
+    days: {}, periods: {}, goals: [], goalCheckins: [], goalDailyCheckins: {}, focusGoalId: '', reflections: [], workoutSessions: [], designerPlan: { weekOne: [] }, designerSteps: [
       { id: 'first-lesson', title: 'First lesson', status: 'not-started', lesson: '', practice: '', ideas: '', reflection: '' }
     ], memories: [], savedAnswers: [], savedHobbies: [], hobbyTries: [], spotify: { token: '', expiresAt: 0, refreshToken: '' }
   };
@@ -86,7 +86,7 @@
         ...structuredClone(initialState), ...saved,
         profile: { ...initialState.profile, ...(saved.profile || {}) },
         spotify: { ...initialState.spotify, ...(saved.spotify || {}) },
-        days: saved.days || {}, periods: saved.periods || {}, goals: saved.goals || [],
+        days: saved.days || {}, periods: saved.periods || {}, goals: (saved.goals || []).map(normalizeGoal), goalDailyCheckins: saved.goalDailyCheckins && typeof saved.goalDailyCheckins === 'object' ? saved.goalDailyCheckins : {}, reflections: saved.reflections || [],
         goalCheckins: saved.goalCheckins || [], workoutSessions: saved.workoutSessions || [], designerPlan: { ...initialState.designerPlan, ...(saved.designerPlan || {}), weekOne: Array.isArray(saved.designerPlan?.weekOne) ? saved.designerPlan.weekOne : [] }, designerSteps: saved.designerSteps || structuredClone(initialState.designerSteps),
         memories: saved.memories || [], savedAnswers: saved.savedAnswers || [], savedHobbies: saved.savedHobbies || [], hobbyTries: saved.hobbyTries || []
       };
@@ -297,14 +297,14 @@
     const isToday = date === today;
     const title = isToday ? 'Today, at your pace' : 'Your saved day';
     const heading = pageHeading(isToday ? 'A day to be in' : formatDate(date, { weekday: 'long', month: 'long', day: 'numeric' }), title, 'Start with the kind of day you are having. Then shape a plan that can hold both doing and resting.', 'room to change');
-    if (!day.kind) return `<section class="page">${heading}<div class="card hero-panel card-sky"><div><p class="section-label">A softer kind of planner</p><h2>There is no score to keep.</h2><p class="quiet-copy">Choose the kind of day you are having. Rest belongs here, too.</p></div><div class="hero-art">${heroArt()}</div></div>${renderDayKind(date, day)}</section>`;
+    if (!day.kind) return `<section class="page">${heading}<div class="card hero-panel card-sky"><div><p class="section-label">A softer kind of planner</p><h2>There is no score to keep.</h2><p class="quiet-copy">Choose the kind of day you are having. Rest belongs here, too.</p></div><div class="hero-art">${heroArt()}</div></div>${renderDayKind(date, day)}${isToday ? `<div class="stack" style="margin-top:18px">${renderFocusCard()}</div>` : ''}</section>`;
     const shiftPanel = `<section class="card card-orange"><div class="card-topline"><div><p class="section-label">Work rhythm</p><h2>Shift</h2></div><span class="scribble">your hours</span></div>${renderShift(day)}</section>`;
     const checkinPanel = `<section class="card card-purple"><div class="card-topline"><div><p class="section-label">A gentle check-in</p><h2>How are you feeling?</h2></div></div><div class="checkin-grid"><div><p class="field-label">How you feel</p>${moodControls(day)}</div><div><p class="field-label">How your energy feels</p>${energyControls(day)}</div></div></section>`;
     const prayerItems = day.prayers.map(item => `<div class="activity-row prayer-row"><p class="activity-title">${esc(item.title)}</p>${renderStatus(item, 'prayers')}</div>`).join('');
     const activityItems = day.activities.filter(item => item.title !== 'Prayer').map(item => renderItem(item, 'activities', date)).join('');
     const taskItems = day.tasks.map(item => renderItem(item, 'tasks', date)).join('');
     return `<section class="page">${heading}<div class="card hero-panel card-lime"><div><p class="section-label">${esc(day.kind === 'off' ? 'A day off' : day.kind === 'both' ? 'Work + college' : day.kind)}</p><h2>${esc(isToday ? 'A plan with breathing room' : `Plan for ${formatDate(date,{weekday:'long',month:'short',day:'numeric'})}`)}</h2><p class="quiet-copy">Keep what helps. You don’t have to earn a good day.</p><div class="today-quicklinks" style="margin-top:15px"><button type="button" class="button-secondary button-small" data-action="change-kind">Change day type</button><button type="button" class="button-quiet button-small" data-action="open-calendar">Open calendar</button></div></div><div class="hero-art">${heroArt()}</div></div>
-      <div class="today-stack" style="margin-top:18px"><div class="today-main-column">${checkinPanel}<section class="card card-pink"><div class="card-topline"><div><p class="section-label">A gentle prayer check-in</p><h2>Five daily prayers</h2><p>Mark each one when it feels right. Leave any unmarked.</p></div><span class="scribble">your pace</span></div><div class="activity-list prayer-list">${prayerItems}</div></section><section class="card"><div class="card-topline"><div><p class="section-label">A few anchors</p><h2>Activities</h2><p>Only the ones you chose to start with.</p></div></div><div class="activity-list">${activityItems}</div><form class="task-add-form" data-form="add-item"><input type="hidden" name="list" value="activities"><label class="visually-hidden" for="new-activity">Add an activity</label><input id="new-activity" class="inline-input" name="title" placeholder="Add an activity" required><button class="button-secondary button-small" type="submit">Add activity</button></form></section>
+      <div class="today-stack" style="margin-top:18px"><div class="today-main-column">${renderFocusCard()}${checkinPanel}<section class="card card-pink"><div class="card-topline"><div><p class="section-label">A gentle prayer check-in</p><h2>Five daily prayers</h2><p>Mark each one when it feels right. Leave any unmarked.</p></div><span class="scribble">your pace</span></div><div class="activity-list prayer-list">${prayerItems}</div></section><section class="card"><div class="card-topline"><div><p class="section-label">A few anchors</p><h2>Activities</h2><p>Only the ones you chose to start with.</p></div></div><div class="activity-list">${activityItems}</div><form class="task-add-form" data-form="add-item"><input type="hidden" name="list" value="activities"><label class="visually-hidden" for="new-activity">Add an activity</label><input id="new-activity" class="inline-input" name="title" placeholder="Add an activity" required><button class="button-secondary button-small" type="submit">Add activity</button></form></section>
         <section class="card card-pink"><div class="card-topline"><div><p class="section-label">A small thing at a time</p><h2>Personal tasks</h2><p>Make these yours; keep them gentle.</p></div></div><div class="activity-list">${taskItems || '<p class="quiet-copy">Nothing here yet, and that’s fine.</p>'}</div><form class="task-add-form" data-form="add-item"><input type="hidden" name="list" value="tasks"><label class="visually-hidden" for="new-task">Add a personal task</label><input id="new-task" class="inline-input" name="title" placeholder="Add a personal task" required><button class="button-secondary button-small" type="submit">Add task</button></form></section>
       </div><div class="today-side-column">${shiftPanel}<section class="card card-mint"><div class="card-topline"><div><p class="section-label">Movement can be gentle</p><h2>Choose what fits</h2></div></div><p class="quiet-copy">Workout, a gentle walk, or rest. Pick what fits in the Movement card.</p></section><section class="card"><div class="card-topline"><div><p class="section-label">Your date, your record</p><h2>Journal note</h2></div></div><div class="journal-preview">${day.journal ? esc(day.journal.slice(0,240)) + (day.journal.length > 240 ? '…' : '') : 'Your notes, feelings, photos, and songs stay with this date.'}</div><div class="button-row" style="margin-top:13px"><button type="button" class="button-secondary button-small" data-action="open-journal">Open journal</button><span class="field-hint">${day.photos.length} photo${day.photos.length === 1 ? '' : 's'} · ${day.songs.length} song${day.songs.length === 1 ? '' : 's'}</span></div></section></div></div>
     </section>`;
@@ -388,18 +388,277 @@
     const previous = new Date(year, month - 1, dayNumber - 1);
     const next = new Date(year, month - 1, dayNumber + 1);
     const toIso = value => `${value.getFullYear()}-${String(value.getMonth()+1).padStart(2,'0')}-${String(value.getDate()).padStart(2,'0')}`;
-    return `<section class="page">${pageHeading('Daily journal + day vlog','Journal & Day Vlog','Words, feelings, photos, and music together on the date they belong to.','no perfect entry needed')}<div class="card card-pink"><div class="calendar-head"><button type="button" class="icon-button" data-action="journal-date" data-date="${toIso(previous)}" aria-label="Previous day">‹</button><div><p class="eyebrow">Writing for</p><h2 class="month-title">${esc(formatDate(date,{weekday:'long',month:'long',day:'numeric'}))}</h2></div><div class="calendar-controls"><button type="button" class="button-quiet button-small" data-action="journal-date" data-date="${today}">Today</button><button type="button" class="icon-button" data-action="journal-date" data-date="${toIso(next)}" aria-label="Next day">›</button></div></div><div class="journal-grid"><div class="stack"><div class="field"><label for="journal-text">Write about your day</label><textarea class="journal-textarea" id="journal-text" data-bind="journal" placeholder="Write as much or as little as you want…">${esc(day.journal)}</textarea><p class="field-hint">Saved to this date on this device.</p></div><div class="field"><span class="field-label">How you feel</span>${moodControls(day,'journal')}</div><div class="field"><span class="field-label">How your energy feels</span>${energyControls(day,'journal')}</div></div><aside class="card card-soft"><p class="section-label">Optional ways in</p><h2>Writing prompts</h2><div class="prompt-list">${JOURNAL_PROMPTS.map((prompt,index) => `<button type="button" class="prompt-choice" data-action="insert-journal-prompt" data-index="${index}">${esc(prompt)}</button>`).join('')}</div></aside></div></div>
+    return `<section class="page">${pageHeading('Daily journal + day vlog','Journal & Day Vlog','Words, feelings, photos, and music together on the date they belong to.','no perfect entry needed')}<div class="card card-pink"><div class="calendar-head"><button type="button" class="icon-button" data-action="journal-date" data-date="${toIso(previous)}" aria-label="Previous day">‹</button><div><p class="eyebrow">Writing for</p><h2 class="month-title">${esc(formatDate(date,{weekday:'long',month:'long',day:'numeric'}))}</h2></div><div class="calendar-controls"><button type="button" class="button-quiet button-small" data-action="journal-date" data-date="${today}">Today</button><button type="button" class="icon-button" data-action="journal-date" data-date="${toIso(next)}" aria-label="Next day">›</button></div></div><div class="journal-grid"><div class="stack"><div class="field"><label for="journal-text">Write about your day</label><textarea class="journal-textarea" id="journal-text" data-bind="journal" placeholder="Write as much or as little as you want…">${esc(day.journal)}</textarea><div class="button-row"><p class="field-hint">Saved to this date on this device.</p><button type="button" class="button-quiet button-small" data-action="reflect-journal">Talk this through</button></div></div><div class="field"><span class="field-label">How you feel</span>${moodControls(day,'journal')}</div><div class="field"><span class="field-label">How your energy feels</span>${energyControls(day,'journal')}</div></div><aside class="card card-soft"><p class="section-label">Optional ways in</p><h2>Writing prompts</h2><div class="prompt-list">${JOURNAL_PROMPTS.map((prompt,index) => `<button type="button" class="prompt-choice" data-action="insert-journal-prompt" data-index="${index}">${esc(prompt)}</button>`).join('')}</div></aside></div></div>
       <div class="page-grid" style="margin-top:18px"><section class="card card-mint"><div class="card-topline"><div><p class="section-label">Day vlog</p><h2>Photos</h2></div><span class="scribble">${day.photos.length} saved</span></div><p class="quiet-copy">Choose a photo from your device or take one now.</p>${photoPickerButtons('journal')}${photoTiles(day.photos,'journal')}</section>${spotifySearchPanel(day)}</div></section>`;
   }
   function goalWeekKey() {
     const date = new Date(`${today}T12:00:00`); const mondayOffset = (date.getDay() + 6) % 7; date.setDate(date.getDate() - mondayOffset);
     return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
   }
+  /* ---------- Goal companion ---------- */
+  const GOAL_QUESTIONS = ['What moved you closer today?', 'How did your goals feel today?', 'One small thing for your goals?'];
+  const HARD_FEELINGS = ['Sad', 'Worried', 'Overwhelmed'];
+  const REFLECT_PROMPTS = {
+    good: ['What made this possible?', 'How could you make a little more room for this?', 'Does this connect to one of your goals?'],
+    hard: ['What feels heaviest about this right now?', 'If a kind friend told you this, what would you say to them?', 'What is one small thing that could help, even a little?']
+  };
+  const REFLECT_PERSPECTIVES = {
+    good: ['Good moments are worth noticing on purpose. Naming them makes them easier to find again.', 'You played a part in this, even if it felt small.', 'This could be a clue about what you want more of.'],
+    hard: ['A hard feeling is information, not a verdict on you.', 'You do not have to solve all of it today. One small step is enough.', 'Feelings can be strong and still pass. You have come through hard days before.']
+  };
+  let goalDraft = null;
+  let goalEditing = '';
+  let reflectDraft = null;
+  let checkinStepDraft = null;
+
+  function addDays(iso, amount) {
+    const [y, m, d] = iso.split('-').map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d + amount, 12));
+    return date.toISOString().slice(0, 10);
+  }
+  function daysBetween(from, to) {
+    const parse = iso => { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+    return Math.round((parse(to) - parse(from)) / 86400000);
+  }
+  function normalizeGoal(goal) {
+    return {
+      id: goal.id || id(), title: goal.title || 'My goal', why: goal.why || '', targetDate: goal.targetDate || '',
+      createdAt: goal.createdAt || (goal.updates || []).map(u => u.date).sort()[0] || today,
+      paused: !!goal.paused, pausedRanges: Array.isArray(goal.pausedRanges) ? goal.pausedRanges : [],
+      showInReminders: !!goal.showInReminders, nextStep: goal.nextStep || '',
+      milestones: Array.isArray(goal.milestones) ? goal.milestones : [], updates: Array.isArray(goal.updates) ? goal.updates : []
+    };
+  }
+  function activeGoals() { return state.goals.filter(goal => !goal.paused); }
+  function focusGoal() {
+    const active = activeGoals();
+    return active.find(goal => goal.id === state.focusGoalId) || active[0] || null;
+  }
+  function checkedInOn(date) { return !!state.goalDailyCheckins[date]; }
+  function pausedOn(goal, date) {
+    return goal.pausedRanges.some(range => date >= range.start && (!range.end || date < range.end));
+  }
+  function goalStreaks(goal) {
+    let best = 0, run = 0;
+    for (let date = goal.createdAt; date <= today; date = addDays(date, 1)) {
+      if (pausedOn(goal, date)) continue;
+      if (checkedInOn(date)) { run += 1; best = Math.max(best, run); }
+      else if (date !== today) run = 0;
+    }
+    return { current: run, best };
+  }
+  function countdownText(goal) {
+    if (!goal.targetDate) return 'No target date';
+    const left = daysBetween(today, goal.targetDate);
+    if (left > 1) return `${left} days left`;
+    if (left === 1) return '1 day left';
+    if (left === 0) return 'Target date is today';
+    return `Target was ${shortDate(goal.targetDate)}. Keep going.`;
+  }
+  function nextMilestone(goal) { return goal.milestones.find(item => !item.done) || null; }
+  function moodTone() {
+    const day = state.days[today] || {};
+    if (HARD_FEELINGS.includes(day.feeling) || day.energy === 'Tired') return 'gentle';
+    if (['Happy', 'Hopeful'].includes(day.feeling) || day.energy === 'Lively') return 'bright';
+    return 'steady';
+  }
+  function suggestedStep(goal) {
+    if (!goal) return '';
+    if (goal.nextStep) return goal.nextStep;
+    const milestone = nextMilestone(goal);
+    const tone = moodTone();
+    const target = milestone ? milestone.title : goal.title;
+    if (tone === 'gentle') return `Five easy minutes on: ${target}`;
+    if (tone === 'bright') return `Twenty focused minutes on: ${target}`;
+    return `Ten minutes on: ${target}`;
+  }
+  function questionOfDay() { return GOAL_QUESTIONS[daysBetween('2026-01-01', today) % GOAL_QUESTIONS.length]; }
+  function previousCheckin() {
+    const dates = Object.keys(state.goalDailyCheckins).filter(date => date < today).sort();
+    return dates.length ? state.goalDailyCheckins[dates[dates.length - 1]] : null;
+  }
+  function weekDots(goal) {
+    const dots = [];
+    for (let offset = 6; offset >= 0; offset--) {
+      const date = addDays(today, -offset);
+      const status = date < goal.createdAt ? 'before' : pausedOn(goal, date) ? 'paused' : checkedInOn(date) ? 'done' : 'missed';
+      const label = `${formatDate(date, { weekday: 'short' })}: ${status === 'done' ? 'checked in' : status === 'paused' ? 'paused' : status === 'before' ? 'before this goal' : 'no check-in'}`;
+      dots.push(`<span class="week-dot is-${status}" title="${esc(label)}"><span class="visually-hidden">${esc(label)}</span>${esc(formatDate(date, { weekday: 'narrow' }))}</span>`);
+    }
+    return `<div class="week-dots" aria-label="Check-ins this week">${dots.join('')}</div>`;
+  }
+  function goalNotes(goal) {
+    const notes = [
+      ...goal.updates.map(update => ({ date: update.date, text: update.note })),
+      ...goal.milestones.filter(item => item.done && item.note).map(item => ({ date: item.doneDate, text: `${item.title}: ${item.note}` })),
+      ...Object.values(state.goalDailyCheckins).filter(entry => entry.answer && entry.date >= goal.createdAt && !pausedOn(goal, entry.date)).map(entry => ({ date: entry.date, text: entry.answer }))
+    ].sort((a, b) => b.date.localeCompare(a.date));
+    const row = note => `<div class="goal-update">${esc(note.text)}<time>${esc(formatDate(note.date, { month: 'short', day: 'numeric', year: 'numeric' }))}</time></div>`;
+    if (!notes.length) return '<p class="goal-meta">No notes yet. Your check-in answers will show here.</p>';
+    return notes.slice(0, 3).map(row).join('') + (notes.length > 3 ? `<details class="goal-older"><summary class="text-link">Older notes (${notes.length - 3})</summary>${notes.slice(3).map(row).join('')}</details>` : '');
+  }
+  function goalScores(goal) {
+    const streak = goalStreaks(goal);
+    const done = goal.milestones.filter(item => item.done).length;
+    return `<div class="goal-scores"><div class="goal-score"><strong>${esc(countdownText(goal))}</strong><span>${goal.targetDate ? `Target ${esc(shortDate(goal.targetDate))}` : 'Countdown'}</span></div><div class="goal-score"><strong>${done} of ${goal.milestones.length}</strong><span>milestones</span></div><div class="goal-score"><strong>${streak.current} day${streak.current === 1 ? '' : 's'}</strong><span>streak · best ${streak.best}</span></div></div>`;
+  }
+  function renderMilestones(goal) {
+    const items = goal.milestones.map(item => `<li class="milestone${item.done ? ' is-done' : ''}"><label class="milestone-check"><input type="checkbox" data-milestone="${esc(item.id)}" data-goal="${esc(goal.id)}" ${item.done ? 'checked' : ''}><span>${esc(item.title)}</span></label>${item.done ? `<span class="milestone-date">Done ${esc(shortDate(item.doneDate))}</span><details class="milestone-note"><summary class="text-link">${item.note ? 'Edit note' : 'Add a note'}</summary><form class="form-row" data-form="milestone-note"><input type="hidden" name="goalId" value="${esc(goal.id)}"><input type="hidden" name="id" value="${esc(item.id)}"><label class="visually-hidden" for="mn-${esc(item.id)}">How it went</label><input class="inline-input" id="mn-${esc(item.id)}" name="note" value="${esc(item.note || '')}" placeholder="How did it go?"><button class="button-secondary button-small" type="submit">Save</button></form>${item.note ? `<p class="goal-meta">${esc(item.note)}</p>` : ''}</details>` : ''}</li>`).join('');
+    return `<ul class="milestone-list">${items || '<li class="goal-meta">No milestones yet.</li>'}</ul><form class="task-add-form" data-form="add-milestone"><input type="hidden" name="goalId" value="${esc(goal.id)}"><label class="visually-hidden" for="new-ms-${esc(goal.id)}">Add a milestone</label><input id="new-ms-${esc(goal.id)}" class="inline-input" name="title" placeholder="Add a milestone" required><button class="button-secondary button-small" type="submit">Add</button></form>`;
+  }
+  function renderGoalCard(goal) {
+    const isFocus = focusGoal()?.id === goal.id;
+    if (goalEditing === goal.id) {
+      return `<article class="goal-card"><form class="field" data-form="edit-goal"><input type="hidden" name="id" value="${esc(goal.id)}"><label for="eg-title">Goal</label><input id="eg-title" name="title" value="${esc(goal.title)}" required><label for="eg-why">Why it matters to you</label><textarea id="eg-why" name="why">${esc(goal.why)}</textarea><label for="eg-date">Target date</label><input id="eg-date" type="date" name="targetDate" value="${esc(goal.targetDate)}"><label class="toggle-row"><input type="checkbox" name="showInReminders" ${goal.showInReminders ? 'checked' : ''}> Show this goal's details in reminders</label><p class="field-hint">Reminders are not switched on yet. This choice is saved for when they are.</p><div class="button-row"><button class="button button-small" type="submit">Save</button><button type="button" class="button-quiet button-small" data-action="goal-edit-cancel">Cancel</button></div></form></article>`;
+    }
+    return `<article class="goal-card${goal.paused ? ' is-paused' : ''}"><div class="card-topline"><div><p class="eyebrow">${goal.paused ? 'Paused · streak waiting' : isFocus ? 'Your focus goal' : 'A goal in your words'}</p><h2 class="goal-title">${esc(goal.title)}</h2></div></div>${goal.why ? `<p class="goal-why"><strong>Why:</strong> ${esc(goal.why)}</p>` : ''}${goalScores(goal)}${weekDots(goal)}<div class="divider"></div><p class="field-label">Milestones</p>${renderMilestones(goal)}<div class="divider"></div><p class="field-label">Recent notes</p>${goalNotes(goal)}<div class="item-actions goal-actions">${!goal.paused && !isFocus ? `<button type="button" class="text-link" data-action="goal-focus" data-id="${esc(goal.id)}">Make focus</button>` : ''}<button type="button" class="text-link" data-action="goal-pause" data-id="${esc(goal.id)}">${goal.paused ? 'Resume' : 'Pause'}</button><button type="button" class="text-link" data-action="goal-edit" data-id="${esc(goal.id)}">Edit</button><button type="button" class="text-link" data-action="remove-goal" data-id="${esc(goal.id)}">Remove</button></div></article>`;
+  }
+  function suggestMilestones(draft) {
+    const list = [];
+    if (draft.firstStep) list.push(draft.firstStep);
+    list.push('Make a simple plan for the weeks ahead');
+    list.push('Reach the halfway point');
+    list.push('Look back at what is working and adjust');
+    list.push(draft.doneLooks ? draft.doneLooks : `Reach it: ${draft.title}`);
+    return list;
+  }
+  function renderGoalWizard() {
+    if (!goalDraft) return `<section class="card card-lime"><p class="section-label">Start with what matters to you</p><h2>Add a goal together</h2><p class="quiet-copy">We will talk it through in three short steps, and you approve the milestones before anything is saved.</p><button type="button" class="button" style="margin-top:12px" data-action="goal-wizard-start">Start a new goal</button></section>`;
+    const d = goalDraft;
+    const close = `<button type="button" class="icon-button" data-action="goal-wizard-cancel" aria-label="Cancel new goal">×</button>`;
+    if (d.step === 1) return `<section class="card card-lime" id="goal-wizard"><div class="card-topline"><div><p class="section-label">Step 1 of 3</p><h2>What do you want to reach?</h2></div>${close}</div><form class="field" data-form="goal-wizard-1"><label for="gw-title">Your goal, in your own words</label><input id="gw-title" name="title" value="${esc(d.title)}" placeholder="For example: Finish my first design course" required><label for="gw-why">Why does this matter to you?</label><textarea id="gw-why" name="why" placeholder="This is what we come back to on hard days">${esc(d.why)}</textarea><label for="gw-date">By when?</label><input id="gw-date" type="date" name="targetDate" value="${esc(d.targetDate)}" min="${today}" required><button class="button" type="submit">Next</button></form></section>`;
+    if (d.step === 2) return `<section class="card card-lime" id="goal-wizard"><div class="card-topline"><div><p class="section-label">Step 2 of 3</p><h2>Let's talk it through</h2></div>${close}</div><form class="field" data-form="goal-wizard-2"><label for="gw-done">What would "done" look like?</label><input id="gw-done" name="doneLooks" value="${esc(d.doneLooks)}" placeholder="Something you could see or point to"><label for="gw-first">What is one first step you could take this week?</label><input id="gw-first" name="firstStep" value="${esc(d.firstStep)}" placeholder="Small is good"><label for="gw-obstacle">What might get in the way?</label><input id="gw-obstacle" name="obstacle" value="${esc(d.obstacle)}" placeholder="Time, energy, doubt, anything"><div class="button-row"><button type="button" class="button-quiet button-small" data-action="goal-wizard-back">Back</button><button class="button" type="submit">See suggested milestones</button></div></form></section>`;
+    return `<section class="card card-lime" id="goal-wizard"><div class="card-topline"><div><p class="section-label">Step 3 of 3</p><h2>Suggested milestones</h2></div>${close}</div>${d.obstacle ? `<p class="callout">You named "${esc(d.obstacle)}" as something that might get in the way. On those days, a smaller version of the step still counts.</p>` : ''}<form class="field" data-form="goal-wizard-3"><label for="gw-ms">Edit, add, or remove. One milestone per line.</label><textarea id="gw-ms" name="milestones" rows="6">${esc(d.milestones.join('\n'))}</textarea><p class="field-hint">${esc(d.title)} · target ${esc(formatDate(d.targetDate, { month: 'long', day: 'numeric', year: 'numeric' }))}</p><div class="button-row"><button type="button" class="button-quiet button-small" data-action="goal-wizard-back">Back</button><button class="button" type="submit">Save this goal</button></div></form></section>`;
+  }
+  function renderGoalCheckin(compact = false) {
+    const active = activeGoals();
+    if (!active.length) return '';
+    const entry = state.goalDailyCheckins[today];
+    const goal = focusGoal();
+    if (entry) {
+      const stepBlock = entry.step
+        ? `<p class="goal-meta"><strong>Today's step:</strong> ${esc(entry.step)}</p>${entry.stepStatus === 'done' ? '<p class="callout">Step done. Well done.</p>' : `<div class="button-row"><button type="button" class="button-secondary button-small" data-action="goal-step-done">Mark step done</button><button type="button" class="button-quiet button-small" data-action="goal-step-change">Change step</button></div>`}`
+        : entry.stepStatus === 'skipped' ? '<p class="goal-meta">No step today. Checking in is enough.</p>' : `<button type="button" class="button-secondary button-small" data-action="goal-step-change">Choose a next step</button>`;
+      const changing = checkinStepDraft !== null;
+      return `<section class="card card-purple goal-checkin"><p class="section-label">Daily check-in</p><h2>You checked in today</h2><p class="quiet-copy">It counts for ${active.length === 1 ? 'your goal' : `all ${active.length} active goals`}.</p>${changing ? stepChooser(goal, checkinStepDraft) : stepBlock}</section>`;
+    }
+    const prev = previousCheckin();
+    const tone = moodTone();
+    const intro = tone === 'gentle' ? 'Go easy today. A tiny check-in still counts.' : tone === 'bright' ? 'You seem to have some energy today. Let it count.' : 'One check-in counts for every active goal.';
+    let missed = '';
+    if (prev && prev.step && prev.stepStatus !== 'done' && prev.stepStatus !== 'not-done' && prev.date === addDays(today, -1)) {
+      missed = `<div class="callout goal-missed"><p><strong>Yesterday's step:</strong> ${esc(prev.step)}. Did it happen?</p><div class="button-row"><button type="button" class="button-secondary button-small" data-action="goal-prev-step" data-status="done">Yes, done</button><button type="button" class="button-quiet button-small" data-action="goal-prev-step" data-status="not-done">Not this time</button></div></div>`;
+    } else if (prev && prev.stepStatus === 'not-done' && !prev.adjusted) {
+      missed = `<div class="callout goal-missed"><p>That's okay. Missing a step is part of any real plan, and it says nothing about your worth. What got in the way?</p><form class="field" data-form="goal-missed"><label class="visually-hidden" for="gm-why">What got in the way</label><input id="gm-why" name="reason" placeholder="Optional"><div class="button-row"><button class="button-secondary button-small" type="submit" name="adjust" value="smaller">Make the step smaller</button><button class="button-quiet button-small" type="submit" name="adjust" value="same">Keep it as it is</button></div></form></div>`;
+    }
+    return `<section class="card card-purple goal-checkin" id="goal-checkin"><p class="section-label">Daily check-in</p><h2>${esc(questionOfDay())}</h2><p class="quiet-copy">${esc(intro)}</p>${missed}<form class="field" data-form="goal-checkin"><label class="visually-hidden" for="gc-answer">Your answer</label><textarea id="gc-answer" name="answer" placeholder="A line or two, if you want"${compact ? ' rows="2"' : ''}></textarea><div class="button-row"><button class="button" type="submit" name="mode" value="answer">Save answer</button><button class="button-secondary button-small" type="submit" name="mode" value="quick">Just check in</button></div></form></section>`;
+  }
+  function stepChooser(goal, value) {
+    return `<form class="field" data-form="goal-step"><label for="gs-step">Suggested next step${goal ? ` for ${esc(goal.title)}` : ''}</label><input id="gs-step" name="step" value="${esc(value)}"><div class="button-row"><button class="button button-small" type="submit" name="choice" value="keep">Keep this step</button><button class="button-quiet button-small" type="submit" name="choice" value="skip">Skip today</button></div><p class="field-hint">You can change the words before keeping it.</p></form>`;
+  }
+  function renderFocusCard() {
+    const goal = focusGoal();
+    if (!goal) return `<section class="card card-lime focus-card"><p class="section-label">Your focus goal</p><h2>No goal yet</h2><p class="quiet-copy">Add one in Goals and it will show here each day.</p><button type="button" class="button-secondary button-small" style="margin-top:10px" data-tab-link="goals">Open Goals</button></section>`;
+    const streak = goalStreaks(goal);
+    const milestone = nextMilestone(goal);
+    return `<section class="card card-lime focus-card"><div class="card-topline"><div><p class="section-label">Your focus goal</p><h2>${esc(goal.title)}</h2></div><span class="scribble">${esc(countdownText(goal))}</span></div><div class="goal-scores"><div class="goal-score"><strong>${streak.current}</strong><span>day streak · best ${streak.best}</span></div><div class="goal-score"><strong>${goal.milestones.filter(i => i.done).length} of ${goal.milestones.length}</strong><span>milestones</span></div></div><p class="goal-meta"><strong>Next milestone:</strong> ${milestone ? esc(milestone.title) : 'All milestones done'}</p><p class="goal-meta"><strong>One small step:</strong> ${esc(state.goalDailyCheckins[today]?.step || suggestedStep(goal))}</p>${state.goalDailyCheckins[today] ? '<p class="callout">Checked in today.</p>' : ''}<div class="button-row" style="margin-top:10px"><button type="button" class="button-secondary button-small" data-tab-link="goals">Open goal</button></div></section>${renderGoalCheckin(true)}`;
+  }
+  function renderReflect() {
+    if (!reflectDraft) return '';
+    const r = reflectDraft;
+    const quote = r.entry ? `<blockquote class="reflect-quote">${esc(r.entry.slice(0, 400))}${r.entry.length > 400 ? '…' : ''}</blockquote>` : '';
+    if (!r.kind) return `<section class="card card-soft reflect-card" id="reflect"><div class="card-topline"><div><p class="section-label">Talk this through</p><h2>How does this feel?</h2></div><button type="button" class="icon-button" data-action="reflect-close" aria-label="Close">×</button></div>${quote}<p class="quiet-copy">You guide this. Answer as much or as little as you like.</p><div class="button-row"><button type="button" class="button-secondary" data-action="reflect-kind" data-kind="good">Mostly good</button><button type="button" class="button-secondary" data-action="reflect-kind" data-kind="hard">Mostly hard</button></div></section>`;
+    if (r.done) return `<section class="card card-soft reflect-card" id="reflect"><div class="card-topline"><div><p class="section-label">Talk this through</p><h2>Something to keep</h2></div><button type="button" class="icon-button" data-action="reflect-close" aria-label="Close">×</button></div>${REFLECT_PERSPECTIVES[r.kind].map(text => `<p class="callout" style="margin-top:8px">${esc(text)}</p>`).join('')}${r.kind === 'hard' && r.answers[2] ? `<p class="goal-meta" style="margin-top:12px"><strong>Your small thing:</strong> ${esc(r.answers[2])}</p>` : ''}<p class="field-hint" style="margin-top:12px">Saved privately on this device. This is supportive reflection, not therapy. If things feel too heavy, please reach out to someone you trust or a local support line.</p></section>`;
+    const prompts = REFLECT_PROMPTS[r.kind];
+    return `<section class="card card-soft reflect-card" id="reflect"><div class="card-topline"><div><p class="section-label">Talk this through · ${r.kind === 'good' ? 'a good moment' : 'something hard'}</p><h2>A few gentle questions</h2></div><button type="button" class="icon-button" data-action="reflect-close" aria-label="Close">×</button></div>${quote}<form class="field" data-form="reflect">${prompts.map((prompt, index) => `<label for="rf-${index}">${esc(prompt)}</label><textarea id="rf-${index}" name="a${index}" rows="2"></textarea>`).join('')}<button class="button" type="submit">Save and see perspectives</button></form></section>`;
+  }
   function renderGoals() {
-    const weekKey = goalWeekKey();
-    const checkinDone = state.goalCheckins.includes(weekKey);
-    const goals = state.goals.map(goal => `<article class="goal-card"><div class="card-topline"><div><p class="eyebrow">A goal in your words</p><h2 class="goal-title">${esc(goal.title)}</h2></div><button type="button" class="text-link" data-action="remove-goal" data-id="${esc(goal.id)}">Remove</button></div>${goal.nextStep ? `<p class="goal-meta"><strong>Gentle next step:</strong> ${esc(goal.nextStep)}</p>` : `<details><summary class="text-link">Add a next step when you want</summary><form data-form="goal-next-step" class="field" style="margin-top:10px"><input type="hidden" name="id" value="${esc(goal.id)}"><label for="next-step-${esc(goal.id)}">A small step, if one feels useful</label><input id="next-step-${esc(goal.id)}" name="nextStep" placeholder="Write your own next step" required><button class="button-secondary button-small" type="submit">Save next step</button></form></details>`}<div class="divider"></div><p class="field-label">Updates</p>${goal.updates?.length ? goal.updates.slice().reverse().map(update => `<div class="goal-update">${esc(update.note)}<time>${esc(formatDate(update.date,{month:'short',day:'numeric',year:'numeric'}))}</time></div>`).join('') : '<p class="goal-meta">No updates yet. You can add one whenever you want.</p>'}<form class="field" data-form="goal-update" style="margin-top:12px"><input type="hidden" name="id" value="${esc(goal.id)}"><label for="goal-update-${esc(goal.id)}">Add an update</label><textarea id="goal-update-${esc(goal.id)}" name="note" placeholder="What would you like me to know about this goal?" required></textarea><button class="button-secondary button-small" type="submit">Save update</button></form></article>`).join('');
-    return `<section class="page">${pageHeading('Personal goals','Goals, at your pace','Write goals in your own words. Progress never measures your worth.','gentle is enough')}<div class="page-grid"><section class="card card-lime"><p class="section-label">Start with what matters to you</p><h2>Add a personal goal</h2><form class="field" data-form="add-goal"><label for="new-goal">Your goal, in your own words</label><input id="new-goal" name="title" placeholder="Write a goal" required><button class="button" type="submit">Add goal</button></form></section><section class="goal-assistant"><p class="section-label">A check-in with you</p><h2>We can track this together</h2><p class="quiet-copy">A weekly check-in is here whenever you want it. Your updates are saved, and reflections from your companion are coming soon.</p>${checkinDone ? '<p class="callout" style="margin-top:13px">You’ve checked in this week. Add another update anytime.</p>' : `<button type="button" class="button-secondary button-small" style="margin-top:12px" data-action="start-goal-checkin">Offer a weekly check-in</button>`}<p class="field-hint" style="margin-top:10px">No reminders. You will see this when you open Goals.</p></section></div><div class="card" style="margin-top:18px"><div class="card-topline"><div><p class="section-label">Your own direction</p><h2>Personal goals</h2></div><span class="scribble">not a scorecard</span></div>${goals ? `<div class="goal-list">${goals}</div>` : '<div class="empty-state"><p>Your goals will show up here. Designer Journey lives in Explore.</p></div>'}</div>${goalCheckinOpen ? `<section id="weekly-checkin" class="card card-purple" style="margin-top:18px"><div class="card-topline"><div><p class="section-label">Optional weekly check-in</p><h2>What would you like me to know?</h2></div><button type="button" class="icon-button" data-action="close-goal-checkin" aria-label="Close check-in">×</button></div>${state.goals.length ? `<form class="field" data-form="goal-weekly-checkin"><label for="checkin-goal">Choose a goal</label><select id="checkin-goal" name="goalId" required>${state.goals.map(goal => `<option value="${esc(goal.id)}">${esc(goal.title)}</option>`).join('')}</select><label for="checkin-note">Your update</label><textarea id="checkin-note" name="note" placeholder="Share anything about how this goal is going, if you want" required></textarea><p class="field-hint">Your update is saved. Reflections from your companion are coming soon.</p><button class="button" type="submit">Save check-in</button></form>` : '<div class="empty-state"><p>Add a personal goal first; then you can save a weekly update with it.</p></div>'}</section>` : ''}</section>`;
+    const sorted = [...state.goals].sort((a, b) => (a.paused - b.paused) || (focusGoal()?.id === b.id) - (focusGoal()?.id === a.id));
+    const goals = sorted.map(renderGoalCard).join('');
+    return `<section class="page">${pageHeading('Personal goals','Goals, at your pace','Write goals in your own words. Progress never measures your worth.','gentle is enough')}<div class="page-grid">${renderGoalWizard()}<div class="stack">${renderGoalCheckin() || `<section class="goal-assistant"><p class="section-label">Daily check-in</p><h2>Here once you add a goal</h2><p class="quiet-copy">One short check-in a day counts for all your active goals.</p></section>`}<section class="goal-assistant"><p class="section-label">Your companion</p><h2>Talk something through</h2><p class="quiet-copy">Gentle questions for a good moment or a hard one. Nothing leaves this device.</p><button type="button" class="button-secondary button-small" style="margin-top:12px" data-action="reflect-open">Start</button></section></div></div>${renderReflect() ? `<div style="margin-top:18px">${renderReflect()}</div>` : ''}<div class="card" style="margin-top:18px"><div class="card-topline"><div><p class="section-label">Your own direction</p><h2>Your goals</h2></div><span class="scribble">not a scorecard</span></div>${goals ? `<div class="goal-list">${goals}</div>` : '<div class="empty-state"><p>Your goals will show up here. Designer Journey lives in Explore.</p></div>'}</div></section>`;
+  }
+  function handleGoalAction(action, button) {
+    const goal = state.goals.find(item => item.id === button.dataset.id);
+    switch (action) {
+      case 'goal-wizard-start': goalDraft = { step: 1, title: '', why: '', targetDate: addDays(today, 120), doneLooks: '', firstStep: '', obstacle: '', milestones: [] }; render(); $('#gw-title')?.focus(); return true;
+      case 'goal-wizard-cancel': goalDraft = null; render(); return true;
+      case 'goal-wizard-back': if (goalDraft) goalDraft.step = Math.max(1, goalDraft.step - 1); render(); return true;
+      case 'goal-focus': if (goal) { state.focusGoalId = goal.id; save(); render(); showToast('This is now your focus goal.'); } return true;
+      case 'goal-pause':
+        if (goal) {
+          if (goal.paused) { const open = goal.pausedRanges.find(range => !range.end); if (open) open.end = today; goal.paused = false; showToast('Goal resumed. Your streak picks up where it was.'); }
+          else { goal.pausedRanges.push({ start: today, end: null }); goal.paused = true; showToast('Goal paused. Its streak will wait for you.'); }
+          save(); render();
+        }
+        return true;
+      case 'goal-edit': goalEditing = button.dataset.id; render(); return true;
+      case 'goal-edit-cancel': goalEditing = ''; render(); return true;
+      case 'goal-step-done': { const entry = state.goalDailyCheckins[today]; if (entry) { entry.stepStatus = 'done'; const g = focusGoal(); if (g && g.nextStep === entry.step) g.nextStep = ''; save(); render(); showToast('Step done.'); } return true; }
+      case 'goal-step-change': checkinStepDraft = state.goalDailyCheckins[today]?.step || suggestedStep(focusGoal()); render(); return true;
+      case 'goal-prev-step': { const prev = previousCheckin(); if (prev) { prev.stepStatus = button.dataset.status; if (button.dataset.status === 'done') prev.adjusted = true; save(); render(); } return true; }
+      case 'reflect-open': reflectDraft = { kind: '', entry: '', date: today, answers: [] }; render(); $('#reflect')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true;
+      case 'reflect-journal': {
+        const date = state.selectedDate || today; const text = getDay(date).journal || '';
+        if (!text.trim()) { showToast('Write something in this entry first.'); return true; }
+        reflectDraft = { kind: '', entry: text, date, answers: [] }; navigate('goals', { keepDate: true }); $('#reflect')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true;
+      }
+      case 'reflect-kind': if (reflectDraft) reflectDraft.kind = button.dataset.kind === 'hard' ? 'hard' : 'good'; render(); $('#reflect')?.scrollIntoView({ block: 'start' }); return true;
+      case 'reflect-close': reflectDraft = null; render(); return true;
+      default: return false;
+    }
+  }
+  function handleGoalForm(formType, value, submitter) {
+    const goalById = key => state.goals.find(item => item.id === value(key));
+    switch (formType) {
+      case 'goal-wizard-1': Object.assign(goalDraft, { title: value('title'), why: value('why'), targetDate: value('targetDate') || addDays(today, 120), step: 2 }); render(); $('#gw-done')?.focus(); return true;
+      case 'goal-wizard-2': Object.assign(goalDraft, { doneLooks: value('doneLooks'), firstStep: value('firstStep'), obstacle: value('obstacle'), step: 3 }); goalDraft.milestones = suggestMilestones(goalDraft); render(); return true;
+      case 'goal-wizard-3': {
+        const milestones = value('milestones').split('\n').map(line => line.trim()).filter(Boolean).map(title => ({ id: id(), title, done: false, doneDate: '', note: '' }));
+        const goal = normalizeGoal({ id: id(), title: goalDraft.title, why: goalDraft.why, targetDate: goalDraft.targetDate, createdAt: today, milestones, nextStep: goalDraft.firstStep });
+        if (!activeGoals().some(item => item.id === state.focusGoalId)) state.focusGoalId = goal.id;
+        state.goals.push(goal);
+        goalDraft = null; save(); render(); showToast('Goal saved with its milestones.'); return true;
+      }
+      case 'edit-goal': {
+        const goal = goalById('id'); if (goal) { goal.title = value('title') || goal.title; goal.why = value('why'); goal.targetDate = value('targetDate'); goal.showInReminders = value('showInReminders') === 'on'; }
+        goalEditing = ''; save(); render(); showToast('Goal updated.'); return true;
+      }
+      case 'add-milestone': { const goal = goalById('goalId'); if (goal && value('title')) goal.milestones.push({ id: id(), title: value('title'), done: false, doneDate: '', note: '' }); save(); render(); return true; }
+      case 'milestone-note': { const goal = goalById('goalId'); const item = goal?.milestones.find(m => m.id === value('id')); if (item) item.note = value('note'); save(); render(); showToast('Note saved.'); return true; }
+      case 'goal-checkin': {
+        const answer = submitter?.value === 'quick' ? '' : value('answer');
+        state.goalDailyCheckins[today] = { date: today, question: questionOfDay(), answer, step: '', stepStatus: '' };
+        checkinStepDraft = suggestedStep(focusGoal());
+        save(); render(); showToast(activeGoals().length > 1 ? 'Checked in for all your active goals.' : 'Checked in.'); return true;
+      }
+      case 'goal-step': {
+        const entry = state.goalDailyCheckins[today]; if (!entry) return true;
+        if (submitter?.value === 'skip') { entry.step = ''; entry.stepStatus = 'skipped'; }
+        else { entry.step = value('step'); entry.stepStatus = 'planned'; const g = focusGoal(); if (g) g.nextStep = entry.step; }
+        checkinStepDraft = null; save(); render(); return true;
+      }
+      case 'goal-missed': {
+        const prev = previousCheckin(); if (!prev) return true;
+        prev.adjusted = true; prev.missedReason = value('reason');
+        const g = focusGoal();
+        if (g && submitter?.value === 'smaller') g.nextStep = `Just five minutes of: ${prev.step.replace(/^(Five easy|Ten|Twenty focused) minutes on: /, '')}`;
+        save(); render(); showToast(submitter?.value === 'smaller' ? 'Step made smaller.' : 'Okay, same step.'); return true;
+      }
+      case 'reflect': {
+        if (!reflectDraft) return true;
+        reflectDraft.answers = [value('a0'), value('a1'), value('a2')];
+        state.reflections.push({ id: id(), date: today, entryDate: reflectDraft.entry ? reflectDraft.date : '', kind: reflectDraft.kind, prompts: REFLECT_PROMPTS[reflectDraft.kind], answers: reflectDraft.answers });
+        reflectDraft.done = true; save(); render(); $('#reflect')?.scrollIntoView({ block: 'start' }); return true;
+      }
+      default: return false;
+    }
+  }
+  function onMilestoneToggle(target) {
+    const goal = state.goals.find(item => item.id === target.dataset.goal);
+    const item = goal?.milestones.find(m => m.id === target.dataset.milestone); if (!item) return;
+    item.done = target.checked; item.doneDate = target.checked ? today : '';
+    if (target.checked && goal.nextStep && nextMilestone(goal) && goal.nextStep.includes(item.title)) goal.nextStep = '';
+    save(); render(); if (target.checked) showToast('Milestone done.');
   }
   function renderExplore() {
     if (explorePage === 'hub') return `<section class="page">${pageHeading('Make room for curiosity','Explore','Six places to notice, learn, and keep what matters.','pick what calls to you')}<div class="explore-grid"><button type="button" class="explore-card" data-action="explore-page" data-page="recaps"><span class="explore-index">01</span>${doodleStar('#fcdcc5')}<div><h2>Recaps</h2><p>Look back at what you chose to save, without scoring it.</p></div></button><button type="button" class="explore-card" data-action="explore-page" data-page="designer"><span class="explore-index">02</span>${doodleStar('#96a8fe')}<div><h2>Designer Journey</h2><p>Keep lessons, practice, ideas, and reflections in one path.</p></div></button><button type="button" class="explore-card" data-action="explore-page" data-page="memory"><span class="explore-index">03</span>${doodleStar('#ef6a3f')}<div><h2>Self-discovery & Memory Jar</h2><p>Explore a question or save a moment for later.</p></div></button><button type="button" class="explore-card" data-action="explore-page" data-page="listening"><span class="explore-index">04</span>${doodleStar('#d9fb5f')}<div><h2>Listening lately</h2><p>See the songs you have recently played on Spotify.</p></div></button><button type="button" class="explore-card" data-action="explore-page" data-page="hobbies"><span class="explore-index">05</span>${doodleStar('#96a8fe')}<div><h2>Hobby discovery</h2><p>Browse small ideas and keep the ones you might like to try.</p></div></button><button type="button" class="explore-card" data-action="explore-page" data-page="workouts"><span class="explore-index">06</span>${doodleStar('#fcdcc5')}<div><h2>Workout log</h2><p>Pick a session, change any exercise, and keep your progress.</p></div></button></div></section>`;
@@ -576,6 +835,7 @@
   function handleAction(button) {
     const action = button.dataset.action;
     const day = () => getDay();
+    if (handleGoalAction(action, button)) return;
     switch (action) {
       case 'choose-kind': {
         const record = day(); record.kind = button.dataset.kind;
@@ -681,6 +941,7 @@
     const form = event.target.closest('form[data-form]'); if (!form) return;
     event.preventDefault();
     const formType = form.dataset.form; const data = new FormData(form); const value = name => String(data.get(name) || '').trim();
+    if (handleGoalForm(formType, value, event.submitter)) return;
     switch (formType) {
       case 'custom-feeling': if (value('feeling')) { updateDay(record => { record.feeling = value('feeling'); }); render(); showToast('Feeling saved.'); } break;
       case 'custom-energy': if (value('energy')) { updateDay(record => { record.energy = value('energy'); }); render(); showToast('Energy saved.'); } break;
@@ -785,6 +1046,7 @@
   function onChange(event) {
     const target = event.target;
     if (target.id === 'upload-input') { onUpload(event); return; }
+    if (target.dataset.milestone) { onMilestoneToggle(target); return; }
     if (target.dataset.designerCheck) {
       const current = new Set(state.designerPlan?.weekOne || []);
       if (target.checked) current.add(target.dataset.designerCheck); else current.delete(target.dataset.designerCheck);
