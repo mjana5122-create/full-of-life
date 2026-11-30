@@ -499,3 +499,32 @@ body[data-mood="calm"] .pixel-sticker, body[data-mood="sad"] .pixel-sticker, bod
   .month-scene .scene-mood { right: 120px; top: 100px; width: 34px; height: 34px; }
   .month-card .calendar-day { min-height: 46px; font-size: .92rem; padding: 3px 4px; }
 }
+
+/* Goal companion */
+.goal-card.is-paused { opacity: .78; }
+.goal-why { margin-top: 8px; font-size: .92rem; line-height: 1.45; }
+.goal-scores { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin: 12px 0 10px; }
+.goal-score { background: var(--white); border: 1.3px solid var(--ink); border-radius: var(--round-md); padding: 8px 10px; }
+.goal-score strong { display: block; font-family: var(--font-display); font-size: 1.05rem; line-height: 1.2; }
+.goal-score span { display: block; color: var(--muted); font-size: .74rem; margin-top: 2px; }
+.week-dots { display: flex; gap: 6px; flex-wrap: wrap; }
+.week-dot { width: 26px; height: 26px; display: inline-grid; place-items: center; border: 1.3px solid var(--ink); border-radius: 3px; font-size: .68rem; font-weight: 800; background: var(--white); }
+.week-dot.is-done { background: var(--ink); color: var(--lime); }
+.week-dot.is-paused { background: repeating-linear-gradient(45deg, var(--white) 0 3px, var(--paper-deep) 3px 6px); }
+.week-dot.is-before { opacity: .35; }
+.milestone-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 7px; }
+.milestone { font-size: .92rem; }
+.milestone-check { display: flex; gap: 9px; align-items: flex-start; cursor: pointer; line-height: 1.35; }
+.milestone-check input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--ink); flex: none; }
+.milestone.is-done .milestone-check span { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.milestone-date { display: block; color: var(--muted); font-size: .74rem; margin: 2px 0 0 27px; }
+.milestone-note { margin-left: 27px; }
+.milestone-note .form-row { margin-top: 6px; }
+.goal-older { margin-top: 8px; }
+.goal-actions { margin-top: 14px; flex-wrap: wrap; }
+.goal-checkin h2 { margin-bottom: 4px; }
+.goal-checkin .field, .goal-missed { margin-top: 12px; }
+.goal-missed p { margin: 0 0 8px; }
+.toggle-row { display: flex; gap: 8px; align-items: center; font-weight: 700; }
+.reflect-quote { margin: 10px 0; padding: 10px 14px; border-left: 4px solid var(--tomato); background: var(--apricot); border-radius: 0 var(--round-md) var(--round-md) 0; font-style: italic; line-height: 1.5; }
+.focus-card .scribble { white-space: normal; text-align: right; }
