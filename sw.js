@@ -1,7 +1,8 @@
-const CACHE_NAME = 'full-of-life-v23';
+const CACHE_NAME = 'full-of-life-v24';
 const APP_SHELL = ['./', './index.html', './styles.css', './app.js', './stickers.js', './manifest.webmanifest', './icon.svg', './pixel-avatar.png'];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
+  // cache: 'reload' skips the browser's HTTP cache, so a new version never stores old files.
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL.map(url => new Request(url, { cache: 'reload' })))));
   self.skipWaiting();
 });
 self.addEventListener('activate', event => {
@@ -12,8 +13,13 @@ self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request).then(response => {
-    if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(event.request, response.clone()));
+  const isPage = event.request.mode === 'navigate';
+  const fromNetwork = () => fetch(isPage ? new Request(event.request, { cache: 'no-cache' }) : event.request).then(response => {
+    if (response.ok) { const copy = response.clone(); caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy)); }
     return response;
-  })));
+  });
+  // Pages: always try the newest version first, use the saved copy only when offline.
+  if (isPage) { event.respondWith(fromNetwork().catch(() => caches.match(event.request).then(c => c || caches.match('./index.html')))); return; }
+  // Files with a version in their name (styles.css?v=21) never change, so the saved copy is fine.
+  event.respondWith(caches.match(event.request).then(cached => cached || fromNetwork()));
 });
