@@ -1,6 +1,6 @@
 # Switching on accounts (Supabase)
 
-Accounts stay switched off until these steps are done. The app keeps working on each device in the meantime.
+Status (Dec 11, 2026): steps 1, 2 and 4 are done. Project `full-of-life` (Europe) is set up, the Site URL is https://mjana5122-create.github.io/full-of-life/, and the keys are in `supabase-config.js`. Until step 5 is done, the sign-in email has a link instead of a code: open the link on the device you want to sign in on.
 
 ## 1. Make a free Supabase project (about 5 minutes)
 
@@ -13,6 +13,8 @@ Accounts stay switched off until these steps are done. The app keeps working on 
 2. Paste everything from `supabase-setup.sql` (in this repository) and choose **Run**. It should say "Success. No rows returned".
 
 ## 3. Make the sign-in email show a code
+
+Supabase only lets you edit the emails after custom SMTP is set up (step 5), so do step 5 first.
 
 1. Open **Authentication > Emails** (sometimes called **Email Templates**).
 2. Open the **Magic Link** template. Replace the body with:

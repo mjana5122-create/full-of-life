@@ -1121,7 +1121,7 @@
   const cloudConfig = window.FULL_OF_LIFE_CLOUD || {};
   const cloudConfigured = Boolean(cloudConfig.url && cloudConfig.anonKey);
   const cloud = !sampleMode && cloudConfigured && window.supabase?.createClient
-    ? window.supabase.createClient(cloudConfig.url, cloudConfig.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'full-of-life-auth' } })
+    ? window.supabase.createClient(cloudConfig.url, cloudConfig.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit', storageKey: 'full-of-life-auth' } })
     : null;
   let cloudUser = null;
   let accountDraft = { stage: 'email', email: '' };
@@ -1256,7 +1256,7 @@
     if (!cloud || accountBusy) return;
     if (!/^\S+@\S+\.\S+$/.test(email)) { showToast('Please check your email address.'); return; }
     accountBusy = true; renderAccountOnly();
-    const { error } = await cloud.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+    const { error } = await cloud.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: `${location.origin}${location.pathname}` } });
     accountBusy = false;
     if (error) {
       const wait = /rate|seconds|many/i.test(error.message || '');
@@ -1306,19 +1306,24 @@
       if (accountDraft.stage === 'confirm-clear') return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<p class="quiet-copy">Sign out and remove your entries and photos from this device? They stay safe in your account, so you can sign in again any time.</p><div class="button-row" style="margin-top:12px"><button type="button" class="button button-small" data-action="account-sign-out-clear"${accountBusy ? ' disabled' : ''}>Yes, sign out and remove</button><button type="button" class="button-quiet button-small" data-action="account-cancel">Cancel</button></div></section>`;
       return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<div class="spotify-status"><span class="spotify-status-dot is-connected"></span><strong>Signed in as ${esc(cloudUser.email || 'you')}</strong></div><p class="field-hint" style="margin-top:8px">${esc(status)}</p><p class="quiet-copy" style="margin-top:10px">Your entries and photos sync on every device where you sign in. Only you can see them.</p><div class="button-row" style="margin-top:12px"><button type="button" class="button-secondary button-small" data-action="account-sync"${syncStatus === 'syncing' ? ' disabled' : ''}>Sync now</button><button type="button" class="button-quiet button-small" data-action="account-sign-out"${accountBusy ? ' disabled' : ''}>Sign out</button></div><button type="button" class="text-link" style="margin-top:10px" data-action="account-confirm-clear">Sign out and remove my entries from this device</button></section>`;
     }
-    if (accountDraft.stage === 'code') return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<p class="quiet-copy">We sent a code to <strong>${esc(accountDraft.email)}</strong>. Type it here.</p><form class="field" data-form="account-code" style="margin-top:12px"><label for="account-code">Code from the email</label><input id="account-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required><div class="button-row"><button class="button button-small" type="submit"${accountBusy ? ' disabled' : ''}>${accountBusy ? 'Checking…' : 'Sign in'}</button><button type="button" class="button-quiet button-small" data-action="account-resend"${accountBusy ? ' disabled' : ''}>Send a new code</button><button type="button" class="button-quiet button-small" data-action="account-cancel">Use another email</button></div></form></section>`;
+    if (accountDraft.stage === 'code') return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<p class="quiet-copy">We sent an email to <strong>${esc(accountDraft.email)}</strong>. Type the code from it here, or open its sign-in link on this device.</p><form class="field" data-form="account-code" style="margin-top:12px"><label for="account-code">Code from the email</label><input id="account-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required><div class="button-row"><button class="button button-small" type="submit"${accountBusy ? ' disabled' : ''}>${accountBusy ? 'Checking…' : 'Sign in'}</button><button type="button" class="button-quiet button-small" data-action="account-resend"${accountBusy ? ' disabled' : ''}>Send a new code</button><button type="button" class="button-quiet button-small" data-action="account-cancel">Use another email</button></div></form></section>`;
     return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<p class="quiet-copy">Sign in to see your entries on your phone and laptop. No password: we email you a code. Entries already on this device are added to your account.</p><form class="field" data-form="account-email" style="margin-top:12px"><label for="account-email">Email</label><input id="account-email" name="email" type="email" autocomplete="email" value="${esc(accountDraft.email)}" required><button class="button button-small" type="submit"${accountBusy ? ' disabled' : ''}>${accountBusy ? 'Sending…' : 'Email me a code'}</button></form></section>`;
   }
   function initAccount() {
     if (!cloud) return;
     cloud.auth.getSession().then(({ data }) => {
-      cloudUser = data?.session?.user || null;
+      if (data?.session && location.hash.includes('access_token')) history.replaceState({}, document.title, location.pathname);
+      const user = data?.session?.user || null;
+      if (user && user.id === cloudUser?.id) return;
+      cloudUser = user;
       if (cloudUser) syncNow(); else if (state.activeTab === 'profile') renderAccountOnly();
     }).catch(() => {});
     cloud.auth.onAuthStateChange((event, session) => {
       const next = session?.user || null;
       if ((next?.id || '') === (cloudUser?.id || '')) return;
-      cloudUser = next; if (state.activeTab === 'profile') renderAccountOnly();
+      cloudUser = next;
+      if (next && event === 'SIGNED_IN') { accountDraft = { stage: 'email', email: '' }; showToast('Signed in. Bringing your entries together…'); syncNow(); }
+      if (state.activeTab === 'profile') renderAccountOnly();
     });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); else if (syncTimer) { clearTimeout(syncTimer); syncNow(); } });
     window.addEventListener('online', () => scheduleSync(300));

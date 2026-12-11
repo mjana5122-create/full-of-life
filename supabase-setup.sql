@@ -9,6 +9,10 @@ create table if not exists public.journals (
 
 alter table public.journals enable row level security;
 
+-- Let signed-in people reach the table (the rules below still limit them to their own row).
+revoke all on public.journals from anon;
+grant select, insert, update, delete on public.journals to authenticated;
+
 drop policy if exists "Read own journal" on public.journals;
 drop policy if exists "Add own journal" on public.journals;
 drop policy if exists "Change own journal" on public.journals;
