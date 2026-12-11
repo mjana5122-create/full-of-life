@@ -1,8 +1,17 @@
 (() => {
   'use strict';
 
-  const STORAGE_KEY = 'full-of-life-data-v1';
-  const ASSET_DB = 'full-of-life-assets-v1';
+  const REAL_STORAGE_KEY = 'full-of-life-data-v1';
+  const SAMPLE_STORAGE_KEY = 'full-of-life-sample-data-v1';
+  const MODE_KEY = 'full-of-life-mode';
+  const LAST_BACKUP_KEY = 'full-of-life-last-backup';
+  const BACKUP_SNOOZE_KEY = 'full-of-life-backup-snooze';
+  const sampleMode = (() => { try { return localStorage.getItem(MODE_KEY) === 'sample'; } catch { return false; } })();
+  // Sample mode reads and writes its own copy, so real entries are never touched while it is on.
+  const STORAGE_KEY = sampleMode ? SAMPLE_STORAGE_KEY : REAL_STORAGE_KEY;
+  const ASSET_DB = sampleMode ? 'full-of-life-sample-assets-v1' : 'full-of-life-assets-v1';
+  // Dates follow the time zone of the phone or laptop in use.
+  const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const ASSET_STORE = 'images';
   const FEELINGS = ['Calm', 'Happy', 'Hopeful', 'Sad', 'Worried', 'Overwhelmed'];
   const ENERGY_FEELINGS = ['Tired', 'Restless', 'Lively'];
@@ -48,17 +57,33 @@
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
   function dateInCairo(date = new Date()) {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
     const part = type => parts.find(item => item.type === type)?.value || '00';
     return `${part('year')}-${part('month')}-${part('day')}`;
   }
   const today = dateInCairo();
   const initialState = {
-    activeTab: 'today', selectedDate: today, profile: { birthday: '2004-12-23', photoId: null, spotifyClientId: '', movementOptions: [], meTimeOptions: [] },
+    activeTab: 'today', selectedDate: today, profile: { birthday: '', photoId: null, spotifyClientId: '', movementOptions: [], meTimeOptions: [], sections: { prayers: false, course: false } },
     days: {}, periods: {}, goals: [], goalCheckins: [], goalDailyCheckins: {}, focusGoalId: '', reflections: [], workoutSessions: [], designerPlan: { weekOne: [] }, designerSteps: [
       { id: 'first-lesson', title: 'First lesson', status: 'not-started', lesson: '', practice: '', ideas: '', reflection: '' }
-    ], memories: [], savedAnswers: [], savedHobbies: [], hobbyTries: [], spotify: { token: '', expiresAt: 0, refreshToken: '' }
+    ], memories: [], savedAnswers: [], savedHobbies: [], hobbyTries: [], spotify: { token: '', expiresAt: 0, refreshToken: '' },
+    syncMeta: { fields: {}, deleted: {} }
   };
+  const SAMPLE_SCENES = {
+    'sample-photo-sunset': ['#fcdcc5', '#ef6a3f', '#f4c453', '#96a8fe'],
+    'sample-photo-park': ['#d9f855', '#96a8fe', '#fffdf8', '#5a8f4e'],
+    'sample-photo-night': ['#292633', '#96a8fe', '#fffdf8', '#5b4f8a'],
+    'sample-photo-cafe': ['#fcdcc5', '#96a8fe', '#ef6a3f', '#d9f855'],
+    'sample-photo-sea': ['#96a8fe', '#fffdf8', '#f4c453', '#4f63c9'],
+    'sample-photo-flowers': ['#d9f855', '#ef6a3f', '#fcdcc5', '#5a8f4e']
+  };
+  const SAMPLE_TRACKS = [
+    { name: 'Paper Planes at Noon', artists: 'The Quiet Hours' }, { name: 'Lemon Light', artists: 'Mira Sol' },
+    { name: 'Slow Bloom', artists: 'Juniper & June' }, { name: 'Window Seat', artists: 'Kite Club' },
+    { name: 'Sunday Static', artists: 'Pixel Harbor' }, { name: 'Little Orbit', artists: 'Nova Lane' },
+    { name: 'Warm Tape', artists: 'The Quiet Hours' }, { name: 'Tangerine Sky', artists: 'Mira Sol' },
+    { name: 'Soft Focus', artists: 'Field Notes' }, { name: 'Bus Stop Daydream', artists: 'Kite Club' }
+  ];
   let state = loadState();
   let explorePage = 'hub';
   let recapMode = 'weekly';
@@ -78,13 +103,176 @@
   const discoveryDrafts = {};
   const assetUrls = new Map();
 
+  /* ---------- Change stamps (used by backup Merge: the newer edit wins) ---------- */
+  const SYNC_FIELDS = ['profile', 'periods', 'goalCheckins', 'focusGoalId', 'designerPlan', 'savedHobbies'];
+  const STAMPED_LISTS = ['goals', 'memories', 'savedAnswers', 'hobbyTries', 'workoutSessions', 'designerSteps', 'reflections'];
+  const stampCache = new Map();
+  const withoutStamp = value => JSON.stringify(value, (key, item) => key === 'updatedAt' ? undefined : item);
+  function stampedRecords(source) {
+    const records = [];
+    for (const [date, day] of Object.entries(source.days || {})) if (day && typeof day === 'object') records.push([`day:${date}`, day]);
+    for (const [date, entry] of Object.entries(source.goalDailyCheckins || {})) if (entry && typeof entry === 'object') records.push([`checkin:${date}`, entry]);
+    for (const list of STAMPED_LISTS) for (const item of source[list] || []) if (item && item.id) records.push([`${list}:${item.id}`, item]);
+    return records;
+  }
+  function stampChanges(initial = false) {
+    const now = Date.now();
+    const seen = new Set();
+    for (const [key, record] of stampedRecords(state)) {
+      const snapshot = withoutStamp(record);
+      if (!initial && stampCache.get(key) !== snapshot) record.updatedAt = now;
+      stampCache.set(key, snapshot); seen.add(key);
+    }
+    // Remember removals, so another device does not bring them back when syncing.
+    for (const key of [...stampCache.keys()]) {
+      if (key.startsWith('field:') || seen.has(key)) continue;
+      if (!initial) state.syncMeta.deleted[key] = now;
+      stampCache.delete(key);
+    }
+    // Other settings (profile, period marks, saved hobbies...) sync as a whole: the newer change wins.
+    for (const field of SYNC_FIELDS) {
+      const key = `field:${field}`; const snapshot = JSON.stringify(state[field] ?? null);
+      if (!initial && stampCache.has(key) && stampCache.get(key) !== snapshot) state.syncMeta.fields[field] = now;
+      stampCache.set(key, snapshot);
+    }
+  }
+  stampChanges(true);
+
+  /* ---------- Sample data mode ---------- */
+  function samplePhotoUrl(key) {
+    const colors = SAMPLE_SCENES[key]; if (!colors) return null;
+    const [sky, accent, light, ground] = colors;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" shape-rendering="crispEdges"><rect width="32" height="32" fill="${sky}"/><rect x="21" y="5" width="6" height="6" fill="${light}"/><rect x="20" y="6" width="8" height="4" fill="${light}"/><rect x="3" y="7" width="7" height="2" fill="${light}"/><rect x="5" y="5" width="4" height="2" fill="${light}"/><rect x="0" y="20" width="32" height="12" fill="${ground}"/><rect x="0" y="17" width="12" height="4" fill="${accent}"/><rect x="4" y="14" width="6" height="3" fill="${accent}"/><rect x="18" y="18" width="14" height="3" fill="${accent}"/><rect x="23" y="15" width="7" height="3" fill="${accent}"/><rect x="4" y="25" width="3" height="2" fill="${light}"/><rect x="14" y="27" width="4" height="2" fill="${light}"/><rect x="25" y="24" width="3" height="2" fill="${light}"/></svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+  function buildSampleState() {
+    let seed = 7;
+    const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    const pick = list => list[Math.floor(rand() * list.length)];
+    const feelings = ['Calm', 'Happy', 'Hopeful', 'Happy', 'Calm', 'Hopeful', 'Worried', 'Sad'];
+    const energies = ['Lively', 'Restless', 'Tired', 'Lively'];
+    const journals = [
+      'Finished the color study I kept putting off. It looks better than I expected, and I left the studio humming.',
+      'Long shift, but I took the slow way home and watched the sky turn orange. Small reset.',
+      'Tried a new cafe with Lina. We sketched on napkins and laughed about our worst first drafts.',
+      'Quiet day. Read on the balcony, made pasta, went to bed early. Exactly what I needed.',
+      'Class critique went well. Someone said my poster felt calm and clear, which is the whole point.',
+      'Felt a bit scattered this morning. A short walk and a playlist helped me find my pace again.',
+      'Rearranged my desk and pinned up this week\'s sketches. The wall finally feels like mine.',
+      'Called my grandmother and she told me the story about the lemon tree again. I wrote it down this time.'
+    ];
+    const sampleTasks = [['Sketch three logo ideas', 'done'], ['Reply to Lina about the zine', 'pending'], ['Water the plants', 'done'], ['Print the poster draft', 'pending'], ['Return library books', 'done'], ['Plan Sunday picnic', 'pending']];
+    const photoKeys = Object.keys(SAMPLE_SCENES);
+    const makeDay = (offset, rich) => {
+      const kind = offset === 0 ? 'both' : pick(['work', 'college', 'both', 'off', 'college']);
+      const prayers = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'].map(title => ({ id: title.toLowerCase(), title, status: 'pending' }));
+      const status = () => offset === 0 ? 'pending' : pick(['done', 'done', 'skip']);
+      const tasks = (offset === 0 ? sampleTasks.slice(0, 3) : rich ? [pick(sampleTasks)] : []).map(([title, done]) => ({ id: id() + offset, title, status: offset === 0 ? done : 'done', custom: true }));
+      return {
+        kind, shift: ['work', 'both'].includes(kind) ? (offset === 0 ? '10-6' : pick(['10-6', '12-8'])) : '', shiftStart: '', shiftEnd: '',
+        feeling: offset === 0 ? 'Hopeful' : pick(feelings), energy: offset === 0 ? 'Lively' : pick(energies),
+        movement: offset === 0 ? ['Gentle movement'] : [pick(['Workout', 'Gentle movement', 'Rest'])], movementCustom: '',
+        meTime: offset === 0 ? ['Music', 'Hobby'] : [pick(['Rest', 'Hobby', 'Music', 'Quiet time', 'Connect with someone'])], meTimeCustom: '', prayers,
+        activities: [
+          { id: id() + 'a' + offset, title: 'Morning pages', status: offset === 0 ? 'done' : status(), custom: false },
+          { id: id() + 'm' + offset, title: 'Movement', status: 'pending', custom: false, selectionKey: 'movement' },
+          { id: id() + 't' + offset, title: 'Me time', status: 'pending', custom: false, selectionKey: 'meTime' }
+        ],
+        tasks, journal: offset === 0 ? 'Woke up early and had coffee by the window before class. Spent my lunch break sketching shapes for the zine cover, and I think the lemon idea is the one. Ending the day with a slow walk and my favorite playlist.' : rich ? pick(journals) : '',
+        photos: offset === 0 ? ['sample-photo-cafe', 'sample-photo-sunset', 'sample-photo-flowers'] : rich && rand() > 0.55 ? [pick(photoKeys)] : [],
+        songs: offset === 0 || (rich && rand() > 0.5) ? [pick(SAMPLE_TRACKS)].map(track => ({ id: id() + 's' + offset, ...track, image: '', url: '' })) : []
+      };
+    };
+    const days = {};
+    for (let offset = 0; offset <= 40; offset++) {
+      if (offset > 0 && rand() < 0.18) continue;
+      days[addDays(today, -offset)] = makeDay(offset, offset === 0 || rand() < 0.75);
+    }
+    const goalDailyCheckins = {};
+    const answers = ['Two pages of the course and a tiny sketch.', 'Practised gradients for 20 minutes.', 'Ran a little further than last week.', 'Just showed up, and that counts.', 'Watched one lesson and took notes.', ''];
+    for (let offset = 1; offset <= 26; offset++) {
+      if (offset > 14 && rand() < 0.3) continue;
+      const date = addDays(today, -offset);
+      goalDailyCheckins[date] = { date, question: 'What moved you closer today?', answer: pick(answers), step: '', stepStatus: 'done' };
+    }
+    const milestone = (title, doneOffset, note = '') => ({ id: id() + title.length, title, done: doneOffset !== null, doneDate: doneOffset !== null ? addDays(today, -doneOffset) : '', note });
+    const goals = [
+      { id: 'sample-goal-course', title: 'Finish my illustration course', why: 'I want my ideas to look the way they feel in my head.', targetDate: addDays(today, 54), createdAt: addDays(today, -30),
+        milestones: [milestone('Watch the first five lessons', 24, 'Took more notes than I expected.'), milestone('Draw one character every day for a week', 15), milestone('Make a full color study', 4, 'The lemon palette worked.'), milestone('Finish the final poster', null), milestone('Share it with my class', null)],
+        updates: [], nextStep: 'Ten minutes on: Finish the final poster' },
+      { id: 'sample-goal-run', title: 'Run 5 km without stopping', why: 'To feel strong and clear-headed.', targetDate: addDays(today, 88), createdAt: addDays(today, -20),
+        milestones: [milestone('Run 1 km without stopping', 16), milestone('Run 3 km', null), milestone('Run 5 km', null)], updates: [], nextStep: '' },
+      { id: 'sample-goal-books', title: 'Read 12 books this year', why: 'Reading slows my mind down in a good way.', targetDate: addDays(today, 31), createdAt: addDays(today, -40), paused: true, pausedRanges: [{ start: addDays(today, -6), end: null }],
+        milestones: [milestone('Read 6 books', 35), milestone('Read 9 books', 12), milestone('Read 12 books', null)], updates: [], nextStep: '' }
+    ];
+    const periodStart = addDays(today, -13);
+    return {
+      activeTab: 'today', selectedDate: today,
+      profile: { birthday: '2000-04-18', photoId: null, spotifyClientId: '', movementOptions: [], meTimeOptions: [] },
+      days, periods: { [periodStart]: ['start'], [addDays(periodStart, 5)]: ['end'] }, goals, goalCheckins: [], goalDailyCheckins, focusGoalId: 'sample-goal-course', reflections: [],
+      workoutSessions: [
+        { id: 'sample-w1', date: addDays(today, -2), type: 'legs', title: 'Legs', duration: '40', feeling: 'Strong and steady.', exercises: [{ category: 'Strength', name: 'Squat', sets: '3', reps: '10', load: '20 kg', rest: '90 s' }, { category: 'Cardio', name: 'Easy cardio', sets: '', reps: '10 min', load: '', rest: '' }] },
+        { id: 'sample-w2', date: addDays(today, -5), type: 'anterior', title: 'Full Body Anterior', duration: '35', feeling: 'Tired at first, good after.', exercises: [{ category: 'Strength', name: 'Chest press', sets: '3', reps: '12', load: '15 kg', rest: '60 s' }] },
+        { id: 'sample-w3', date: addDays(today, -9), type: 'posterior', title: 'Full Body Posterior', duration: '45', feeling: '', exercises: [{ category: 'Strength', name: 'Hip thrust', sets: '3', reps: '10', load: '30 kg', rest: '90 s' }] }
+      ],
+      designerPlan: { weekOne: [] },
+      designerSteps: [
+        { id: 'first-lesson', title: 'Shapes and silhouettes', status: 'finished', lesson: 'Simple shapes read faster than detailed ones.', practice: 'Drew 20 cats using only circles and triangles.', ideas: 'A zine of tiny shape animals.', reflection: 'Fun once I stopped trying to be perfect.' },
+        { id: 'sample-step-2', title: 'Color and mood', status: 'in-progress', lesson: 'Warm colors come forward, cool colors step back.', practice: 'Three versions of the same poster in different palettes.', ideas: 'Lemon, tomato and sky blue.', reflection: '' },
+        { id: 'sample-step-3', title: 'Final poster', status: 'not-started', lesson: '', practice: '', ideas: 'Make space to think.', reflection: '' }
+      ],
+      memories: [
+        { id: 'sample-m1', date: addDays(today, -3), note: 'Picnic in the park, everyone brought one snack and one song.', caption: 'Golden hour', photoId: 'sample-photo-park' },
+        { id: 'sample-m2', date: addDays(today, -11), note: 'Got the first real compliment on my design work.', caption: '', photoId: null },
+        { id: 'sample-m3', date: addDays(today, -19), note: 'Sea day with the family.', caption: 'Saltwater hair', photoId: 'sample-photo-sea' }
+      ],
+      savedAnswers: [
+        { id: 'sample-a1', date: addDays(today, -4), prompt: 'Which small things help a day feel like mine?', answer: 'Coffee before anyone else is awake, and a playlist I chose myself.' },
+        { id: 'sample-a2', date: addDays(today, -14), prompt: 'What have I been curious about lately?', answer: 'Risograph printing and how zines are made.' }
+      ],
+      savedHobbies: ['collage', 'tea-tasting', 'design-basics'],
+      hobbyTries: [{ id: 'sample-h1', hobbyId: 'reading', title: 'Find a cozy reading rhythm', date: addDays(today, -6), note: 'Twenty pages before bed. Slept better.' }, { id: 'sample-h2', hobbyId: 'collage', title: 'Make a tiny collage', date: addDays(today, -12), note: 'Used old magazines. Messy and great.' }],
+      spotify: { token: '', expiresAt: 0, refreshToken: '' }
+    };
+  }
+  function setSampleMode(on) {
+    try {
+      if (on) { localStorage.setItem(SAMPLE_STORAGE_KEY, JSON.stringify(buildSampleState())); localStorage.setItem(MODE_KEY, 'sample'); }
+      else { localStorage.setItem(MODE_KEY, 'real'); localStorage.removeItem(SAMPLE_STORAGE_KEY); }
+    } catch { showToast('This browser would not switch modes. Check that storage is available.'); return; }
+    if (!on) { try { indexedDB.deleteDatabase('full-of-life-sample-assets-v1'); } catch { /* nothing to clear */ } }
+    location.reload();
+  }
+  function renderSampleCard() {
+    return `<section class="card card-lime sample-card" id="sample-card"><p class="section-label">For screenshots</p><h2>Sample data mode</h2>${sampleMode
+      ? `<div class="spotify-status"><span class="spotify-status-dot is-connected"></span><strong>Sample mode is on</strong></div><p class="quiet-copy" style="margin-top:10px">You are seeing made-up entries. Your real entries are saved and untouched, and they come back when you switch off. Anything you change now only changes the sample copy.</p><div class="button-row" style="margin-top:12px"><button type="button" class="button" data-action="sample-off">Switch off, show my real data</button><button type="button" class="button-quiet button-small" data-action="sample-reset">Fresh sample data</button></div>`
+      : `<p class="quiet-copy">Fill every page with made-up entries so you can take full, clean screenshots. Your birthday, prayers, journal, photos, goals and course plan stay hidden, and your real entries are kept safe and untouched.</p><button type="button" class="button-secondary" style="margin-top:12px" data-action="sample-on">Switch on sample mode</button>`}</section>`;
+  }
+  function renderSampleDesignerPlan() {
+    return `<section class="designer-plan card card-orange"><div class="designer-plan-heading"><div><p class="section-label">Your design-school notebook</p><h2>Illustration Foundations</h2><p>A self-paced course: shapes, color, and a first finished poster.</p></div><span class="plan-stamp">8 weeks</span></div><div class="plan-facts"><div><strong>4 hours</strong><span>each week</span></div><div><strong>2 sessions</strong><span>2h learn · 2h make</span></div><div><strong>Notes</strong><span>sketchbook + digital</span></div></div><div class="week-one-banner"><span>WEEK 03</span><h3>Color and mood</h3><p>Try one idea in three palettes, then pick the one that feels right.</p></div></section>`;
+  }
+
   function loadState() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      if (sampleMode && (!saved || typeof saved !== 'object')) return normalizeState(buildSampleState());
+      const loaded = normalizeState(saved);
+      if (!sampleMode && saved && typeof saved === 'object' && !saved.profile?.sections) {
+        // Entries made before accounts existed: keep prayers and the course plan switched on.
+        loaded.profile.sections = { prayers: true, course: true };
+        loaded.syncMeta.fields.profile = Date.now();
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(loaded)); } catch { /* keep in memory */ }
+      }
+      return loaded;
+    } catch { return sampleMode ? normalizeState(buildSampleState()) : structuredClone(initialState); }
+  }
+  function normalizeState(saved) {
+    try {
       if (!saved || typeof saved !== 'object') return structuredClone(initialState);
       return {
         ...structuredClone(initialState), ...saved,
-        profile: { ...initialState.profile, ...(saved.profile || {}) },
+        profile: { ...initialState.profile, ...(saved.profile || {}), sections: { ...initialState.profile.sections, ...(saved.profile?.sections || {}) } },
+        syncMeta: { fields: { ...(saved.syncMeta?.fields || {}) }, deleted: { ...(saved.syncMeta?.deleted || {}) } },
         spotify: { ...initialState.spotify, ...(saved.spotify || {}) },
         days: saved.days || {}, periods: saved.periods || {}, goals: (saved.goals || []).map(normalizeGoal), goalDailyCheckins: saved.goalDailyCheckins && typeof saved.goalDailyCheckins === 'object' ? saved.goalDailyCheckins : {}, reflections: saved.reflections || [],
         goalCheckins: saved.goalCheckins || [], workoutSessions: saved.workoutSessions || [], designerPlan: { ...initialState.designerPlan, ...(saved.designerPlan || {}), weekOne: Array.isArray(saved.designerPlan?.weekOne) ? saved.designerPlan.weekOne : [] }, designerSteps: saved.designerSteps || structuredClone(initialState.designerSteps),
@@ -93,8 +281,10 @@
     } catch { return structuredClone(initialState); }
   }
   function save() {
+    stampChanges();
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
     catch { showToast('This device is low on storage. Try removing a large photo.'); }
+    scheduleSync();
   }
   function esc(value = '') {
     return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -103,12 +293,12 @@
   function formatDate(iso, options = { dateStyle: 'full' }) {
     if (!iso) return '';
     const [year, month, day] = iso.split('-').map(Number);
-    return new Intl.DateTimeFormat('en', { ...options, timeZone: 'Africa/Cairo' }).format(new Date(Date.UTC(year, month - 1, day, 12)));
+    return new Intl.DateTimeFormat('en', { ...options, timeZone: TIME_ZONE }).format(new Date(Date.UTC(year, month - 1, day, 12)));
   }
   function shortDate(iso) { return formatDate(iso, { month: 'short', day: 'numeric' }); }
   function monthTitle(monthKey) {
     const [year, month] = monthKey.split('-').map(Number);
-    return new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'Africa/Cairo' }).format(new Date(Date.UTC(year, month - 1, 15)));
+    return new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: TIME_ZONE }).format(new Date(Date.UTC(year, month - 1, 15)));
   }
   function defaultDay() {
     return { kind: '', shift: '', shiftStart: '', shiftEnd: '', feeling: '', energy: '', movement: [], movementCustom: '', meTime: [], meTimeCustom: '', prayers: [
@@ -118,7 +308,7 @@
       { id: 'maghrib', title: 'Maghrib', status: 'pending' },
       { id: 'isha', title: 'Isha', status: 'pending' }
     ], activities: [
-      { id: id(), title: 'Athkar', status: 'pending', custom: false },
+      { id: id(), title: sampleMode ? 'Morning pages' : 'Athkar', status: 'pending', custom: false },
       { id: id(), title: 'Movement', status: 'pending', custom: false, selectionKey: 'movement' },
       { id: id(), title: 'Me time', status: 'pending', custom: false, selectionKey: 'meTime' }
     ], tasks: [], journal: '', photos: [], songs: [] };
@@ -297,14 +487,14 @@
     const isToday = date === today;
     const title = isToday ? 'Today, at your pace' : 'Your saved day';
     const heading = pageHeading(isToday ? 'A day to be in' : formatDate(date, { weekday: 'long', month: 'long', day: 'numeric' }), title, 'Start with the kind of day you are having. Then shape a plan that can hold both doing and resting.', 'room to change');
-    if (!day.kind) return `<section class="page">${heading}<div class="card hero-panel card-sky"><div><p class="section-label">A softer kind of planner</p><h2>There is no score to keep.</h2><p class="quiet-copy">Choose the kind of day you are having. Rest belongs here, too.</p></div><div class="hero-art">${heroArt()}</div></div>${renderDayKind(date, day)}${isToday ? `<div class="stack" style="margin-top:18px">${renderFocusCard()}</div>` : ''}</section>`;
+    if (!day.kind) return `<section class="page">${heading}${isToday ? renderBackupReminder() : ''}<div class="card hero-panel card-sky"><div><p class="section-label">A softer kind of planner</p><h2>There is no score to keep.</h2><p class="quiet-copy">Choose the kind of day you are having. Rest belongs here, too.</p></div><div class="hero-art">${heroArt()}</div></div>${renderDayKind(date, day)}${isToday ? `<div class="stack" style="margin-top:18px">${renderFocusCard()}</div>` : ''}</section>`;
     const shiftPanel = `<section class="card card-orange"><div class="card-topline"><div><p class="section-label">Work rhythm</p><h2>Shift</h2></div><span class="scribble">your hours</span></div>${renderShift(day)}</section>`;
     const checkinPanel = `<section class="card card-purple"><div class="card-topline"><div><p class="section-label">A gentle check-in</p><h2>How are you feeling?</h2></div></div><div class="checkin-grid"><div><p class="field-label">How you feel</p>${moodControls(day)}</div><div><p class="field-label">How your energy feels</p>${energyControls(day)}</div></div></section>`;
     const prayerItems = day.prayers.map(item => `<div class="activity-row prayer-row"><p class="activity-title">${esc(item.title)}</p>${renderStatus(item, 'prayers')}</div>`).join('');
     const activityItems = day.activities.filter(item => item.title !== 'Prayer').map(item => renderItem(item, 'activities', date)).join('');
     const taskItems = day.tasks.map(item => renderItem(item, 'tasks', date)).join('');
-    return `<section class="page">${heading}<div class="card hero-panel card-lime"><div><p class="section-label">${esc(day.kind === 'off' ? 'A day off' : day.kind === 'both' ? 'Work + college' : day.kind)}</p><h2>${esc(isToday ? 'A plan with breathing room' : `Plan for ${formatDate(date,{weekday:'long',month:'short',day:'numeric'})}`)}</h2><p class="quiet-copy">Keep what helps. You don’t have to earn a good day.</p><div class="today-quicklinks" style="margin-top:15px"><button type="button" class="button-secondary button-small" data-action="change-kind">Change day type</button><button type="button" class="button-quiet button-small" data-action="open-calendar">Open calendar</button></div></div><div class="hero-art">${heroArt()}</div></div>
-      <div class="today-stack" style="margin-top:18px"><div class="today-main-column">${renderFocusCard()}${checkinPanel}<section class="card card-pink"><div class="card-topline"><div><p class="section-label">A gentle prayer check-in</p><h2>Five daily prayers</h2><p>Mark each one when it feels right. Leave any unmarked.</p></div><span class="scribble">your pace</span></div><div class="activity-list prayer-list">${prayerItems}</div></section><section class="card"><div class="card-topline"><div><p class="section-label">A few anchors</p><h2>Activities</h2><p>Only the ones you chose to start with.</p></div></div><div class="activity-list">${activityItems}</div><form class="task-add-form" data-form="add-item"><input type="hidden" name="list" value="activities"><label class="visually-hidden" for="new-activity">Add an activity</label><input id="new-activity" class="inline-input" name="title" placeholder="Add an activity" required><button class="button-secondary button-small" type="submit">Add activity</button></form></section>
+    return `<section class="page">${heading}${isToday ? renderBackupReminder() : ''}<div class="card hero-panel card-lime"><div><p class="section-label">${esc(day.kind === 'off' ? 'A day off' : day.kind === 'both' ? 'Work + college' : day.kind)}</p><h2>${esc(isToday ? 'A plan with breathing room' : `Plan for ${formatDate(date,{weekday:'long',month:'short',day:'numeric'})}`)}</h2><p class="quiet-copy">Keep what helps. You don’t have to earn a good day.</p><div class="today-quicklinks" style="margin-top:15px"><button type="button" class="button-secondary button-small" data-action="change-kind">Change day type</button><button type="button" class="button-quiet button-small" data-action="open-calendar">Open calendar</button></div></div><div class="hero-art">${heroArt()}</div></div>
+      <div class="today-stack" style="margin-top:18px"><div class="today-main-column">${renderFocusCard()}${checkinPanel}${sampleMode || !state.profile.sections.prayers ? '' : `<section class="card card-pink"><div class="card-topline"><div><p class="section-label">A gentle prayer check-in</p><h2>Five daily prayers</h2><p>Mark each one when it feels right. Leave any unmarked.</p></div><span class="scribble">your pace</span></div><div class="activity-list prayer-list">${prayerItems}</div></section>`}<section class="card"><div class="card-topline"><div><p class="section-label">A few anchors</p><h2>Activities</h2><p>Only the ones you chose to start with.</p></div></div><div class="activity-list">${activityItems}</div><form class="task-add-form" data-form="add-item"><input type="hidden" name="list" value="activities"><label class="visually-hidden" for="new-activity">Add an activity</label><input id="new-activity" class="inline-input" name="title" placeholder="Add an activity" required><button class="button-secondary button-small" type="submit">Add activity</button></form></section>
         <section class="card card-pink"><div class="card-topline"><div><p class="section-label">A small thing at a time</p><h2>Personal tasks</h2><p>Make these yours; keep them gentle.</p></div></div><div class="activity-list">${taskItems || '<p class="quiet-copy">Nothing here yet, and that’s fine.</p>'}</div><form class="task-add-form" data-form="add-item"><input type="hidden" name="list" value="tasks"><label class="visually-hidden" for="new-task">Add a personal task</label><input id="new-task" class="inline-input" name="title" placeholder="Add a personal task" required><button class="button-secondary button-small" type="submit">Add task</button></form></section>
       </div><div class="today-side-column">${shiftPanel}<section class="card card-mint"><div class="card-topline"><div><p class="section-label">Movement can be gentle</p><h2>Choose what fits</h2></div></div><p class="quiet-copy">Workout, a gentle walk, or rest. Pick what fits in the Movement card.</p></section><section class="card"><div class="card-topline"><div><p class="section-label">Your date, your record</p><h2>Journal note</h2></div></div><div class="journal-preview">${day.journal ? esc(day.journal.slice(0,240)) + (day.journal.length > 240 ? '…' : '') : 'Your notes, feelings, photos, and songs stay with this date.'}</div><div class="button-row" style="margin-top:13px"><button type="button" class="button-secondary button-small" data-action="open-journal">Open journal</button><span class="field-hint">${day.photos.length} photo${day.photos.length === 1 ? '' : 's'} · ${day.songs.length} song${day.songs.length === 1 ? '' : 's'}</span></div></section></div></div>
     </section>`;
@@ -373,7 +563,7 @@
     return `<div class="photo-grid">${assetIds.map(assetId => `<div class="photo-tile"><img data-asset="${esc(assetId)}" alt="Saved photo"><button class="photo-remove" type="button" aria-label="Remove photo" data-action="remove-photo" data-context="${context}" data-id="${esc(assetId)}">×</button></div>`).join('')}</div>`;
   }
   function spotifySearchPanel(day) {
-    const connected = Boolean(state.spotify.token && state.spotify.expiresAt > Date.now());
+    const connected = sampleMode || Boolean(state.spotify.token && state.spotify.expiresAt > Date.now());
     if (!connected) return `<section class="card card-soft"><div class="card-topline"><div><p class="section-label">Music belongs here, too</p><h2>Choose a song</h2></div></div><p class="quiet-copy">Connect Spotify in your Profile to add songs to this date.</p><div class="button-row" style="margin-top:12px"><button type="button" class="button-secondary button-small" data-action="open-profile">Open Profile</button></div>${renderSongs(day)}</section>`;
     return `<section class="card card-soft"><div class="card-topline"><div><p class="section-label">Music belongs here, too</p><h2>Choose a song</h2></div><span class="scribble">Spotify connected</span></div><form class="form-row" data-form="spotify-search"><label class="field field-grow"><span>Search Spotify</span><input name="query" type="search" placeholder="Song, artist, or album" required></label><button class="button-secondary" type="submit">Search</button></form><div id="spotify-results" class="search-results"></div>${renderSongs(day)}</section>`;
   }
@@ -693,6 +883,10 @@
     return `<section class="page">${exploreSubnav('hobbies')}${pageHeading('Follow a little curiosity','Hobby discovery','Browse ideas. Save one for later, or try it and leave yourself a note.','no pressure to pick')}<section class="card card-sky"><div class="card-topline"><div><p class="section-label">Start anywhere</p><h2>What sounds interesting?</h2></div></div><div class="pill-list hobby-categories" aria-label="Filter hobby ideas">${HOBBY_CATEGORIES.map(category => `<button type="button" class="pill${selectedClass(category,hobbyCategory)}" data-action="hobby-category" data-category="${esc(category)}">${esc(category)}</button>`).join('')}</div><p class="field-hint" style="margin-top:13px">You can change your mind, try an idea once, or simply browse.</p></section><div class="hobby-grid">${cards}</div>${savedSection}${triedSection}</section>`;
   }
   function renderListeningHistory() {
+    if (sampleMode) {
+      const rows = SAMPLE_TRACKS.map((track, index) => `<div class="song-row recent-song"><span class="album-thumb"></span><span class="song-details"><strong>${esc(track.name)}</strong><span>${esc(track.artists)}</span></span><span class="recent-played-at">${index === 0 ? 'Just now' : `${index * 17} min ago`}</span></div>`).join('');
+      return `<section class="page">${exploreSubnav('listening')}${pageHeading('A little soundtrack','Listening lately','Your recent Spotify plays.','on repeat')}<section class="card card-sky"><div class="card-topline"><div><p class="section-label">Spotify listening</p><h2>Your latest plays</h2></div><button class="button-secondary button-small" type="button" disabled>Refresh</button></div><p class="field-hint">Your last 10 songs from Spotify. They are not saved here.</p><div class="song-list">${rows}</div></section></section>`;
+    }
     const connected = Boolean(state.spotify.token && state.spotify.expiresAt > Date.now());
     const rows = recentlyPlayed.map(item => {
       const track = item.track || {};
@@ -762,7 +956,7 @@
   }
   function renderDesigner() {
     const steps = state.designerSteps.map((step,index) => `<article class="journey-step"><div class="card-topline"><div><p class="eyebrow">Step ${index+1}</p><h2>${esc(step.title)}</h2></div><div class="field field-narrow"><label for="status-${esc(step.id)}">Optional progress</label><select id="status-${esc(step.id)}" data-step-status="${esc(step.id)}"><option value="not-started"${step.status === 'not-started' ? ' selected' : ''}>Not started</option><option value="in-progress"${step.status === 'in-progress' ? ' selected' : ''}>In progress</option><option value="finished"${step.status === 'finished' ? ' selected' : ''}>Finished</option></select></div></div><div class="step-fields">${[['lesson','Lesson'],['practice','Practice'],['ideas','Ideas'],['reflection','Reflection']].map(([key,label]) => `<div class="field"><label for="${key}-${esc(step.id)}">${label}</label><textarea id="${key}-${esc(step.id)}" data-step-field="${key}" data-id="${esc(step.id)}" placeholder="Add this when you want">${esc(step[key] || '')}</textarea></div>`).join('')}</div>${step.id !== 'first-lesson' ? `<div class="button-row end" style="margin-top:10px"><button type="button" class="text-link" data-action="remove-step" data-id="${esc(step.id)}">Remove step</button></div>` : ''}</article>`).join('');
-    return `<section class="page">${exploreSubnav('designer')}${pageHeading('Your creative path','Designer Journey','Your 4TC study plan, first assignment, and ongoing lessons in one place.','beginning is a step')}${renderDesignerPlan()}<section class="journey-continuation"><div class="card-topline"><div><p class="section-label">Keep building your path</p><h2>More lessons and practice</h2></div></div><div class="journey-list">${steps}</div><section class="card card-purple" style="margin-top:17px"><p class="section-label">Continue in your own time</p><h2>Add a step</h2><form class="form-row" data-form="add-step"><label class="field field-grow"><span>Step name</span><input name="title" placeholder="Lesson, practice session, or another step" required></label><button class="button" type="submit">Add step</button></form></section></section></section>`;
+    return `<section class="page">${exploreSubnav('designer')}${pageHeading('Your creative path','Designer Journey',!sampleMode && state.profile.sections.course ? 'Your 4TC study plan, first assignment, and ongoing lessons in one place.' : 'Your lessons, practice, and ideas in one place.','beginning is a step')}${sampleMode ? renderSampleDesignerPlan() : state.profile.sections.course ? renderDesignerPlan() : ''}<section class="journey-continuation"><div class="card-topline"><div><p class="section-label">Keep building your path</p><h2>More lessons and practice</h2></div></div><div class="journey-list">${steps}</div><section class="card card-purple" style="margin-top:17px"><p class="section-label">Continue in your own time</p><h2>Add a step</h2><form class="form-row" data-form="add-step"><label class="field field-grow"><span>Step name</span><input name="title" placeholder="Lesson, practice session, or another step" required></label><button class="button" type="submit">Add step</button></form></section></section></section>`;
   }
   function renderMemoryJar() {
     const prompt = DISCOVERY_PROMPTS[currentDiscoveryPrompt % DISCOVERY_PROMPTS.length];
@@ -775,7 +969,366 @@
     const connected = Boolean(state.spotify.token && state.spotify.expiresAt > Date.now());
     const redirectUri = `${location.origin}${location.pathname}`;
     const installAvailable = Boolean(window.deferredInstallPrompt);
-    return `<section class="page">${pageHeading('Just for you','Profile','Your details and music connection.','private corner')}<div class="profile-layout"><section class="card card-pink"><div class="profile-photo-wrap"><div class="avatar profile-photo-large" id="profile-photo-large">${state.profile.photoId && assetUrls.has(state.profile.photoId) ? `<img data-asset="${esc(state.profile.photoId)}" alt="Your profile photo">` : 'FL'}</div><div><h2>Your photo</h2><p class="quiet-copy">Choose one from your device or take a photo.</p></div>${photoPickerButtons('profile')}</div><div class="divider"></div><div class="field"><label for="birthday">Birthday</label><input id="birthday" type="date" data-profile-field="birthday" value="${esc(state.profile.birthday)}"></div></section><div class="stack"><section class="card"><p class="section-label">Your music connection</p><h2>Spotify</h2><div class="spotify-status"><span class="spotify-status-dot${connected ? ' is-connected' : ''}"></span><strong>${connected ? 'Connected in this browser' : 'Not connected'}</strong></div><p class="music-note" style="margin-top:12px">Search Spotify and choose songs for journal dates. Listening lately shows up to 10 recent plays when you open or refresh that page; Full of Life does not save your listening history. Spotify will ask you to approve access.</p><div class="field" style="margin-top:15px"><label for="spotify-client-id">Spotify app Client ID</label><input id="spotify-client-id" data-profile-field="spotifyClientId" value="${esc(state.profile.spotifyClientId)}" placeholder="Add the Client ID from your Spotify app"><p class="field-hint">Spotify requires your own app Client ID and an exact return address. Add this address in that app’s Redirect URIs:</p><code class="redirect-uri">${esc(redirectUri)}</code></div><div class="button-row" style="margin-top:13px">${connected ? '<button type="button" class="button-secondary button-small" data-action="spotify-connect">Allow recent plays</button><button type="button" class="button-quiet button-small" data-action="spotify-disconnect">Disconnect Spotify</button>' : `<button type="button" class="button-secondary" data-action="spotify-connect"${state.profile.spotifyClientId ? '' : ' disabled'}>Connect Spotify</button>`}<button type="button" class="button-quiet button-small" data-action="save-spotify-client">Save Client ID</button></div></section><section class="card card-sky"><p class="section-label">Install on your phone</p><h2>Keep it close</h2><p class="quiet-copy">Add Full of Life to your home screen to use it like an app. Your journal, photos and profile stay on this device.</p>${installAvailable ? '<button class="button-secondary button-small" style="margin-top:12px" data-action="install-app" type="button">Install Full of Life</button>' : '<p class="field-hint" style="margin-top:10px">In your browser menu, choose “Install app” or “Add to Home Screen.”</p>'}</section><section class="card"><p class="section-label">Your saved details</p><h2>Stored on this device</h2><p class="quiet-copy">Everything you save stays on this device. It is not backed up or shared.</p><button type="button" class="button-quiet button-small" style="margin-top:12px" data-action="open-install-help">Hosting and install notes</button><div id="install-help" class="callout hidden" style="margin-top:12px">To use this on your phone, the website needs an online address served over HTTPS. A host can publish these files; Spotify also needs that exact address added as its return address. The app shell works offline after the first visit, while Spotify search needs internet.</div></section></div></div></section>`;
+    return `<section class="page">${pageHeading('Just for you','Profile','Your account, details, music connection, and backups.','private corner')}${renderAccountCard()}<div class="profile-layout"><section class="card card-pink"><div class="profile-photo-wrap"><div class="avatar profile-photo-large" id="profile-photo-large">${state.profile.photoId && assetUrls.has(state.profile.photoId) ? `<img data-asset="${esc(state.profile.photoId)}" alt="Your profile photo">` : 'FL'}</div><div><h2>Your photo</h2><p class="quiet-copy">Choose one from your device or take a photo.</p></div>${photoPickerButtons('profile')}</div><div class="divider"></div><div class="field"><label for="birthday">Birthday</label><input id="birthday" type="date" data-profile-field="birthday" value="${esc(state.profile.birthday)}"></div><div class="divider"></div><p class="section-label">Sections to show</p><label class="toggle-row"><input type="checkbox" data-section-toggle="prayers"${state.profile.sections.prayers ? ' checked' : ''}> Five daily prayers on Today</label><label class="toggle-row"><input type="checkbox" data-section-toggle="course"${state.profile.sections.course ? ' checked' : ''}> 4TC design course plan in Designer Journey</label></section><div class="stack"><section class="card"><p class="section-label">Your music connection</p><h2>Spotify</h2><div class="spotify-status"><span class="spotify-status-dot${connected ? ' is-connected' : ''}"></span><strong>${connected ? 'Connected in this browser' : 'Not connected'}</strong></div><p class="music-note" style="margin-top:12px">Search Spotify and choose songs for journal dates. Listening lately shows up to 10 recent plays when you open or refresh that page; Full of Life does not save your listening history. Spotify will ask you to approve access.</p><div class="field" style="margin-top:15px"><label for="spotify-client-id">Spotify app Client ID</label><input id="spotify-client-id" data-profile-field="spotifyClientId" value="${esc(state.profile.spotifyClientId)}" placeholder="Add the Client ID from your Spotify app"><p class="field-hint">Spotify requires your own app Client ID and an exact return address. Add this address in that app’s Redirect URIs:</p><code class="redirect-uri">${esc(redirectUri)}</code></div><div class="button-row" style="margin-top:13px">${connected ? '<button type="button" class="button-secondary button-small" data-action="spotify-connect">Allow recent plays</button><button type="button" class="button-quiet button-small" data-action="spotify-disconnect">Disconnect Spotify</button>' : `<button type="button" class="button-secondary" data-action="spotify-connect"${state.profile.spotifyClientId ? '' : ' disabled'}>Connect Spotify</button>`}<button type="button" class="button-quiet button-small" data-action="save-spotify-client">Save Client ID</button></div></section><section class="card card-sky"><p class="section-label">Install on your phone</p><h2>Keep it close</h2><p class="quiet-copy">Add Full of Life to your home screen to use it like an app.</p>${installAvailable ? '<button class="button-secondary button-small" style="margin-top:12px" data-action="install-app" type="button">Install Full of Life</button>' : '<p class="field-hint" style="margin-top:10px">In your browser menu, choose “Install app” or “Add to Home Screen.”</p>'}</section>${renderBackupCard()}${renderSampleCard()}<section class="card"><p class="section-label">Your saved details</p><h2>Where it is kept</h2><p class="quiet-copy">${cloudUser ? 'Your entries are saved on this device and in your private account. Nobody else can see them.' : 'Everything you save stays on this device. Sign in above to use it on your other devices, or download a backup to keep a copy.'}</p><button type="button" class="button-quiet button-small" style="margin-top:12px" data-action="open-install-help">Hosting and install notes</button><div id="install-help" class="callout hidden" style="margin-top:12px">To use this on your phone, the website needs an online address served over HTTPS. A host can publish these files; Spotify also needs that exact address added as its return address. The app shell works offline after the first visit, while Spotify search needs internet.</div></section></div></div></section>`;
+  }
+
+  /* ---------- Backup and restore ---------- */
+  let restoreDraft = null;
+  let backupBusy = false;
+  function lastBackupTime() { try { return Number(localStorage.getItem(LAST_BACKUP_KEY)) || 0; } catch { return 0; } }
+  function hasRealContent() { return Object.keys(state.days).length > 0 || state.goals.length > 0 || state.memories.length > 0; }
+  function renderBackupReminder() {
+    if (sampleMode || cloudUser || !hasRealContent()) return '';
+    let snoozed = ''; try { snoozed = localStorage.getItem(BACKUP_SNOOZE_KEY) || ''; } catch { /* ignore */ }
+    if (snoozed === today) return '';
+    const last = lastBackupTime();
+    const days = last ? Math.floor((Date.now() - last) / 86400000) : null;
+    if (days !== null && days < 7) return '';
+    const text = days === null ? 'You have not saved a backup yet. One file keeps your entries safe if this phone is lost or reset.' : `Your last backup was ${days} days ago. A fresh one keeps this week safe too.`;
+    return `<div class="callout backup-reminder"><p>${esc(text)}</p><div class="button-row"><button type="button" class="button-secondary button-small" data-action="backup-open">Back up now</button><button type="button" class="button-quiet button-small" data-action="backup-reminder-later">Later</button></div></div>`;
+  }
+  function backupSummary(data) {
+    const days = Object.keys(data.days || {}).length; const goals = (data.goals || []).length; const memories = (data.memories || []).length;
+    return `${days} day${days === 1 ? '' : 's'}, ${goals} goal${goals === 1 ? '' : 's'}, ${memories} memor${memories === 1 ? 'y' : 'ies'}`;
+  }
+  function renderBackupCard() {
+    if (sampleMode) return `<section class="card card-sky" id="backup-card"><p class="section-label">Keep a copy</p><h2>Backup and restore</h2><p class="quiet-copy">Switch off sample mode to back up or restore your real entries.</p></section>`;
+    const last = lastBackupTime();
+    const lastText = last ? `Last backup: ${new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(last))}` : 'No backup saved yet.';
+    let restore = `<p class="quiet-copy">Open a backup file to bring your entries back, on this phone or a new one.</p><button type="button" class="button-secondary button-small" style="margin-top:10px" data-action="restore-choose">Choose a backup file</button>`;
+    if (restoreDraft?.stage === 'password') restore = `<p class="quiet-copy">This backup has a password.</p><form class="field" data-form="restore-password"><label for="restore-password">Backup password</label><input id="restore-password" name="password" type="password" autocomplete="current-password" required><div class="button-row"><button class="button-secondary button-small" type="submit">Open backup</button><button type="button" class="button-quiet button-small" data-action="restore-cancel">Cancel</button></div></form>`;
+    if (restoreDraft?.stage === 'choose') restore = `<p class="quiet-copy"><strong>Backup from ${esc(new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(restoreDraft.createdAt)))}</strong><br>${esc(backupSummary(restoreDraft.data))}${restoreDraft.photos ? `, ${restoreDraft.photos} photo${restoreDraft.photos === 1 ? '' : 's'}` : ', no photos'}</p><form class="field restore-choice" data-form="restore-apply"><label class="toggle-row"><input type="radio" name="how" value="merge" checked> <span><strong>Merge</strong> · keep everything on this device and add what is in the backup. When the same entry is in both, the newer edit wins.</span></label><label class="toggle-row"><input type="radio" name="how" value="replace"> <span><strong>Replace</strong> · clear this device and use only the backup.</span></label><div class="button-row"><button class="button button-small" type="submit">Restore</button><button type="button" class="button-quiet button-small" data-action="restore-cancel">Cancel</button></div></form>`;
+    return `<section class="card card-sky" id="backup-card"><p class="section-label">Keep a copy</p><h2>Backup and restore</h2><p class="field-hint">${esc(lastText)}</p><form class="field" data-form="backup-download" style="margin-top:12px"><label class="toggle-row"><input type="checkbox" name="photos" checked> Include photos <span class="field-hint">(bigger file)</span></label><label for="backup-password">Password <span class="field-hint">Optional</span></label><input id="backup-password" name="password" type="password" autocomplete="new-password" placeholder="Leave empty for no password"><label for="backup-password2" class="visually-hidden">Repeat password</label><input id="backup-password2" name="password2" type="password" autocomplete="new-password" placeholder="Repeat the password"><p class="field-hint">If you forget this password, the backup cannot be opened. Nobody can recover it.</p><button class="button" type="submit"${backupBusy ? ' disabled' : ''}>${backupBusy ? 'Preparing…' : 'Download backup'}</button></form><div class="divider"></div>${restore}<input id="restore-input" class="visually-hidden" type="file" accept=".json,application/json" aria-label="Choose a backup file"></section>`;
+  }
+  function referencedAssetIds(source) {
+    const ids = new Set();
+    if (source.profile?.photoId) ids.add(source.profile.photoId);
+    for (const day of Object.values(source.days || {})) for (const key of day?.photos || []) ids.add(key);
+    for (const memory of source.memories || []) if (memory.photoId) ids.add(memory.photoId);
+    return [...ids].filter(key => !SAMPLE_SCENES[key]);
+  }
+  async function readAssetBlob(key) {
+    const db = await assetDb();
+    return new Promise(resolve => {
+      const request = db.transaction(ASSET_STORE, 'readonly').objectStore(ASSET_STORE).get(key);
+      request.onsuccess = () => { db.close(); resolve(request.result || null); };
+      request.onerror = () => { db.close(); resolve(null); };
+    });
+  }
+  async function hasAsset(key) { return Boolean(await readAssetBlob(key)); }
+  async function storeAsset(key, blob) {
+    const db = await assetDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(ASSET_STORE, 'readwrite'); tx.objectStore(ASSET_STORE).put(blob, key);
+      tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+  }
+  const blobToDataUrl = blob => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); });
+  function bytesToBase64(bytes) { let binary = ''; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(binary); }
+  function base64ToBytes(text) { const binary = atob(text); const bytes = new Uint8Array(binary.length); for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i); return bytes; }
+  async function backupKey(password, salt) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  async function downloadBackup(includePhotos, password, repeat) {
+    if (sampleMode || backupBusy) return;
+    if (password !== repeat) { showToast('The two passwords do not match.'); return; }
+    if (password && !crypto?.subtle) { showToast('This browser cannot add a password here. Try without one, or open the website over https.'); return; }
+    backupBusy = true; render();
+    try {
+      const data = structuredClone(state);
+      data.spotify = { token: '', expiresAt: 0, refreshToken: '' };
+      const assets = {};
+      if (includePhotos) for (const key of referencedAssetIds(data)) { const blob = await readAssetBlob(key).catch(() => null); if (blob) assets[key] = await blobToDataUrl(blob); }
+      const payload = { data, assets };
+      const createdAt = new Date().toISOString();
+      const file = { app: 'full-of-life', kind: 'backup', version: 1, createdAt, includesPhotos: includePhotos, encrypted: Boolean(password) };
+      if (password) {
+        const salt = crypto.getRandomValues(new Uint8Array(16)); const iv = crypto.getRandomValues(new Uint8Array(12));
+        const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await backupKey(password, salt), new TextEncoder().encode(JSON.stringify(payload)));
+        Object.assign(file, { salt: bytesToBase64(salt), iv: bytesToBase64(iv), sealed: bytesToBase64(new Uint8Array(sealed)) });
+      } else file.payload = payload;
+      const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+      const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `full-of-life-backup-${today}.json`;
+      document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      try { localStorage.setItem(LAST_BACKUP_KEY, String(Date.now())); } catch { /* ignore */ }
+      backupBusy = false; render(); showToast('Backup downloaded. Keep the file somewhere safe.');
+    } catch { backupBusy = false; render(); showToast('The backup could not be made. Try again without photos.'); }
+  }
+  async function readBackupFile(fileHandle) {
+    if (!fileHandle || sampleMode) return;
+    let file;
+    try { file = JSON.parse(await fileHandle.text()); } catch { showToast('That file is not a Full of Life backup.'); return; }
+    if (!file || file.app !== 'full-of-life' || file.kind !== 'backup') { showToast('That file is not a Full of Life backup.'); return; }
+    if (file.encrypted) { restoreDraft = { stage: 'password', file }; render(); $('#restore-password')?.focus(); return; }
+    preparePayload(file, file.payload);
+  }
+  function preparePayload(file, payload) {
+    if (!payload || typeof payload.data !== 'object') { showToast('This backup looks damaged and cannot be opened.'); restoreDraft = null; render(); return; }
+    restoreDraft = { stage: 'choose', createdAt: file.createdAt, data: payload.data, assets: payload.assets || {}, photos: Object.keys(payload.assets || {}).length };
+    render(); $('#backup-card')?.scrollIntoView({ block: 'start' });
+  }
+  async function openBackupWithPassword(password) {
+    const file = restoreDraft?.file; if (!file) return;
+    try {
+      const opened = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: base64ToBytes(file.iv) }, await backupKey(password, base64ToBytes(file.salt)), base64ToBytes(file.sealed));
+      preparePayload(file, JSON.parse(new TextDecoder().decode(opened)));
+    } catch { showToast('That password does not open this backup.'); }
+  }
+  function mergeStates(local, incoming) {
+    const out = structuredClone(local);
+    const newer = (mine, theirs) => !mine ? theirs : !theirs ? mine : ((theirs.updatedAt || 0) > (mine.updatedAt || 0) ? theirs : mine);
+    for (const [date, day] of Object.entries(incoming.days || {})) out.days[date] = newer(out.days[date], day);
+    for (const [date, entry] of Object.entries(incoming.goalDailyCheckins || {})) out.goalDailyCheckins[date] = newer(out.goalDailyCheckins[date], entry);
+    for (const list of STAMPED_LISTS) {
+      const mine = out[list] || []; const byId = new Map(mine.map(item => [item.id, item]));
+      for (const item of incoming[list] || []) { if (!item?.id) continue; if (byId.has(item.id)) { const index = mine.findIndex(row => row.id === item.id); mine[index] = newer(mine[index], item); } else mine.push(item); }
+      out[list] = mine;
+    }
+    for (const [date, marks] of Object.entries(incoming.periods || {})) out.periods[date] = [...new Set([...(out.periods[date] || []), ...marks])];
+    const union = (a = [], b = []) => [...new Set([...a, ...b])];
+    out.savedHobbies = union(out.savedHobbies, incoming.savedHobbies); out.goalCheckins = union(out.goalCheckins, incoming.goalCheckins);
+    out.designerPlan = { ...out.designerPlan, weekOne: union(out.designerPlan?.weekOne, incoming.designerPlan?.weekOne) };
+    for (const [field, valueIn] of Object.entries(incoming.profile || {})) {
+      if (Array.isArray(valueIn)) out.profile[field] = union(out.profile[field], valueIn);
+      else if (!out.profile[field] && valueIn) out.profile[field] = valueIn;
+    }
+    if (!out.focusGoalId) out.focusGoalId = incoming.focusGoalId || '';
+    return out;
+  }
+  async function applyRestore(how) {
+    if (!restoreDraft || restoreDraft.stage !== 'choose' || sampleMode) return;
+    const incoming = normalizeState(restoreDraft.data);
+    try {
+      for (const [key, dataUrl] of Object.entries(restoreDraft.assets)) {
+        if (how === 'merge' && await hasAsset(key)) continue;
+        await storeAsset(key, await (await fetch(dataUrl)).blob());
+      }
+    } catch { showToast('Some photos could not be restored. Your entries were not changed.'); return; }
+    const spotify = state.spotify;
+    state = how === 'replace' ? { ...incoming, spotify } : normalizeState(mergeStates(state, incoming));
+    state.activeTab = 'profile'; state.selectedDate = today;
+    stampCache.clear(); stampChanges(true);
+    restoreDraft = null; save(); render();
+    showToast(how === 'replace' ? 'Backup restored. This device now matches it.' : 'Backup merged with this device.');
+  }
+
+  /* ---------- Account and sync (Supabase) ----------
+     Entries live on this device as before. When signed in, the device and the account are combined:
+     the newer edit of each entry wins, removals carry over, and photos are copied both ways. */
+  const OWNER_KEY = 'full-of-life-account-owner';
+  const LAST_SYNC_KEY = 'full-of-life-last-sync';
+  const cloudConfig = window.FULL_OF_LIFE_CLOUD || {};
+  const cloudConfigured = Boolean(cloudConfig.url && cloudConfig.anonKey);
+  const cloud = !sampleMode && cloudConfigured && window.supabase?.createClient
+    ? window.supabase.createClient(cloudConfig.url, cloudConfig.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit', storageKey: 'full-of-life-auth' } })
+    : null;
+  let cloudUser = null;
+  let accountDraft = { stage: 'email', email: '' };
+  let accountBusy = false;
+  let syncStatus = 'idle';
+  let syncRunning = false;
+  let syncAgain = false;
+  let syncTimer = null;
+  let applyingSync = false;
+  let renderWhenIdle = false;
+
+  function lastSyncTime() { try { return Number(localStorage.getItem(LAST_SYNC_KEY)) || 0; } catch { return 0; } }
+  function cloudCopy(source) {
+    const copy = structuredClone(source);
+    delete copy.activeTab; delete copy.selectedDate; delete copy.spotify;
+    return copy;
+  }
+  const comparable = source => JSON.stringify(cloudCopy(source));
+  function mergeForSync(local, remote) {
+    const out = mergeStates(local, remote);
+    const deleted = { ...(local.syncMeta?.deleted || {}) };
+    for (const [key, time] of Object.entries(remote.syncMeta?.deleted || {})) if (!deleted[key] || time > deleted[key]) deleted[key] = time;
+    const gone = (key, record) => Boolean(deleted[key]) && deleted[key] >= (record?.updatedAt || 0);
+    for (const [date, day] of Object.entries(out.days)) if (gone(`day:${date}`, day)) delete out.days[date];
+    for (const [date, entry] of Object.entries(out.goalDailyCheckins)) if (gone(`checkin:${date}`, entry)) delete out.goalDailyCheckins[date];
+    for (const list of STAMPED_LISTS) out[list] = (out[list] || []).filter(item => !gone(`${list}:${item?.id}`, item));
+    const fields = {};
+    for (const field of SYNC_FIELDS) {
+      const mine = local.syncMeta?.fields?.[field] || 0; const theirs = remote.syncMeta?.fields?.[field] || 0;
+      if (theirs > mine) out[field] = structuredClone(remote[field]);
+      else if (mine > theirs) out[field] = structuredClone(local[field]);
+      fields[field] = Math.max(mine, theirs);
+    }
+    out.syncMeta = { fields, deleted };
+    return out;
+  }
+  function isTyping() {
+    const active = document.activeElement;
+    return Boolean(active && active.closest('#main-content') && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && active.type !== 'checkbox' && active.type !== 'radio');
+  }
+  function renderSoon() { if (isTyping()) renderWhenIdle = true; else render(); }
+  function renderAccountOnly() {
+    const card = $('#account-card');
+    if (card) { const holder = document.createElement('div'); holder.innerHTML = renderAccountCard(); card.replaceWith(holder.firstElementChild); }
+  }
+  function scheduleSync(delay = 4000) {
+    if (!cloud || !cloudUser || applyingSync) return;
+    clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), delay);
+  }
+  function applyIncoming(next) {
+    applyingSync = true;
+    state = next;
+    stampCache.clear(); stampChanges(true);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* storage full: keep in memory */ }
+    applyingSync = false;
+  }
+  async function syncNow() {
+    if (!cloud || !cloudUser) return;
+    if (syncRunning) { syncAgain = true; return; }
+    if (!navigator.onLine) { syncStatus = 'offline'; renderAccountOnly(); return; }
+    syncRunning = true; syncStatus = 'syncing'; renderAccountOnly();
+    const user = cloudUser;
+    try {
+      const { data: row, error } = await cloud.from('journals').select('data').eq('user_id', user.id).maybeSingle();
+      if (error) throw error;
+      let owner = ''; try { owner = localStorage.getItem(OWNER_KEY) || ''; } catch { /* ignore */ }
+      const remote = row?.data ? normalizeState(row.data) : null;
+      let next;
+      if (owner && owner !== user.id) {
+        // This device was last used by another account: show only this account's entries.
+        next = remote ? remote : normalizeState(null);
+        await clearDevicePhotos();
+      } else next = remote ? normalizeState(mergeForSync(state, remote)) : state;
+      next.activeTab = state.activeTab; next.selectedDate = state.selectedDate; next.spotify = state.spotify;
+      try { localStorage.setItem(OWNER_KEY, user.id); } catch { /* ignore */ }
+      const localChanged = next !== state && comparable(next) !== comparable(state);
+      if (localChanged) { applyIncoming(next); renderSoon(); }
+      if (!remote || comparable(state) !== comparable(remote)) {
+        const { error: pushError } = await cloud.from('journals').upsert({ user_id: user.id, data: cloudCopy(state), updated_at: new Date().toISOString() });
+        if (pushError) throw pushError;
+      }
+      await syncPhotos(user.id);
+      try { localStorage.setItem(LAST_SYNC_KEY, String(Date.now())); } catch { /* ignore */ }
+      syncStatus = 'idle';
+    } catch (error) {
+      console.warn('Sync failed', error);
+      syncStatus = navigator.onLine ? 'error' : 'offline';
+    }
+    syncRunning = false; renderAccountOnly();
+    if (syncAgain) { syncAgain = false; scheduleSync(500); }
+  }
+  async function shrinkPhoto(blob) {
+    try {
+      if (!blob?.type?.startsWith('image/') || blob.type === 'image/svg+xml' || blob.size < 500000) return blob;
+      const bitmap = await createImageBitmap(blob);
+      const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas'); canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const smaller = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+      return smaller && smaller.size < blob.size ? smaller : blob;
+    } catch { return blob; }
+  }
+  async function syncPhotos(userId) {
+    const doneKey = `full-of-life-photos-synced-${userId}`;
+    let done; try { done = new Set(JSON.parse(localStorage.getItem(doneKey) || '[]')); } catch { done = new Set(); }
+    const bucket = cloud.storage.from('photos');
+    let gotNew = false;
+    for (const key of referencedAssetIds(state)) {
+      if (done.has(key)) continue;
+      const path = `${userId}/${key}`;
+      const local = await readAssetBlob(key).catch(() => null);
+      if (local) {
+        const upload = await shrinkPhoto(local);
+        const { error } = await bucket.upload(path, upload, { upsert: true, contentType: upload.type || 'image/jpeg' });
+        if (!error) done.add(key);
+      } else {
+        const { data, error } = await bucket.download(path);
+        if (!error && data) { await storeAsset(key, data); done.add(key); gotNew = true; }
+      }
+    }
+    try { localStorage.setItem(doneKey, JSON.stringify([...done])); } catch { /* ignore */ }
+    if (gotNew && !isTyping()) hydrateImages();
+  }
+  async function clearDevicePhotos() {
+    assetUrls.forEach(url => { if (url.startsWith('blob:')) URL.revokeObjectURL(url); }); assetUrls.clear();
+    try {
+      const db = await assetDb();
+      await new Promise(resolve => { const tx = db.transaction(ASSET_STORE, 'readwrite'); tx.objectStore(ASSET_STORE).clear(); tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => { db.close(); resolve(); }; });
+    } catch { /* ignore */ }
+  }
+  async function sendSignInCode(email) {
+    if (!cloud || accountBusy) return;
+    if (!/^\S+@\S+\.\S+$/.test(email)) { showToast('Please check your email address.'); return; }
+    accountBusy = true; renderAccountOnly();
+    const { error } = await cloud.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: `${location.origin}${location.pathname}` } });
+    accountBusy = false;
+    if (error) {
+      const wait = /rate|seconds|many/i.test(error.message || '');
+      showToast(wait ? 'Too many codes for now. Please wait a little and try again.' : 'The code could not be sent. Check your connection and try again.');
+      renderAccountOnly(); return;
+    }
+    accountDraft = { stage: 'code', email }; renderAccountOnly();
+    $('#account-code')?.focus();
+    showToast('Code sent. Check your email (and the spam folder).');
+  }
+  async function verifySignInCode(code) {
+    if (!cloud || accountBusy) return;
+    const token = code.replace(/\s/g, '');
+    if (!/^\d{6,10}$/.test(token)) { showToast('Type the number from the email.'); return; }
+    accountBusy = true; renderAccountOnly();
+    const { data, error } = await cloud.auth.verifyOtp({ email: accountDraft.email, token, type: 'email' });
+    accountBusy = false;
+    if (error || !data?.user) { showToast('That code did not work. It may be old; ask for a new one.'); renderAccountOnly(); return; }
+    cloudUser = data.user; accountDraft = { stage: 'email', email: '' };
+    showToast('Signed in. Bringing your entries together…');
+    renderAccountOnly(); syncNow();
+  }
+  async function signOut(clearDevice) {
+    if (!cloud) return;
+    accountBusy = true; renderAccountOnly();
+    clearTimeout(syncTimer);
+    await syncNow();
+    await cloud.auth.signOut().catch(() => {});
+    cloudUser = null; accountBusy = false; accountDraft = { stage: 'email', email: '' };
+    if (clearDevice) {
+      await clearDevicePhotos();
+      try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(OWNER_KEY); localStorage.removeItem(LAST_SYNC_KEY); } catch { /* ignore */ }
+      location.reload(); return;
+    }
+    render(); showToast('Signed out. Your entries stay on this device.');
+  }
+  function renderAccountCard() {
+    const head = '<p class="section-label">Use it on every device</p><h2>Your account</h2>';
+    if (sampleMode) return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<p class="quiet-copy">Switch off sample mode to sign in and sync your real entries.</p></section>`;
+    if (!cloud) return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<p class="quiet-copy">Accounts are not switched on for this website yet. Your entries are saved on this device.</p></section>`;
+    if (cloudUser) {
+      const last = lastSyncTime();
+      const status = syncStatus === 'syncing' ? 'Syncing now…'
+        : syncStatus === 'offline' ? 'You are offline. Changes will sync when you are back online.'
+        : syncStatus === 'error' ? 'The last sync did not finish. It will try again soon.'
+        : last ? `Synced ${new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(last))}` : 'Not synced yet.';
+      if (accountDraft.stage === 'confirm-clear') return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<p class="quiet-copy">Sign out and remove your entries and photos from this device? They stay safe in your account, so you can sign in again any time.</p><div class="button-row" style="margin-top:12px"><button type="button" class="button button-small" data-action="account-sign-out-clear"${accountBusy ? ' disabled' : ''}>Yes, sign out and remove</button><button type="button" class="button-quiet button-small" data-action="account-cancel">Cancel</button></div></section>`;
+      return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<div class="spotify-status"><span class="spotify-status-dot is-connected"></span><strong>Signed in as ${esc(cloudUser.email || 'you')}</strong></div><p class="field-hint" style="margin-top:8px">${esc(status)}</p><p class="quiet-copy" style="margin-top:10px">Your entries and photos sync on every device where you sign in. Only you can see them.</p><div class="button-row" style="margin-top:12px"><button type="button" class="button-secondary button-small" data-action="account-sync"${syncStatus === 'syncing' ? ' disabled' : ''}>Sync now</button><button type="button" class="button-quiet button-small" data-action="account-sign-out"${accountBusy ? ' disabled' : ''}>Sign out</button></div><button type="button" class="text-link" style="margin-top:10px" data-action="account-confirm-clear">Sign out and remove my entries from this device</button></section>`;
+    }
+    if (accountDraft.stage === 'code') return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<p class="quiet-copy">We sent an email to <strong>${esc(accountDraft.email)}</strong>. Type the code from it here, or open its sign-in link on this device.</p><form class="field" data-form="account-code" style="margin-top:12px"><label for="account-code">Code from the email</label><input id="account-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required><div class="button-row"><button class="button button-small" type="submit"${accountBusy ? ' disabled' : ''}>${accountBusy ? 'Checking…' : 'Sign in'}</button><button type="button" class="button-quiet button-small" data-action="account-resend"${accountBusy ? ' disabled' : ''}>Send a new code</button><button type="button" class="button-quiet button-small" data-action="account-cancel">Use another email</button></div></form></section>`;
+    return `<section class="card card-lime" id="account-card" style="margin-bottom:18px">${head}<p class="quiet-copy">Sign in to see your entries on your phone and laptop. No password: we email you a code. Entries already on this device are added to your account.</p><form class="field" data-form="account-email" style="margin-top:12px"><label for="account-email">Email</label><input id="account-email" name="email" type="email" autocomplete="email" value="${esc(accountDraft.email)}" required><button class="button button-small" type="submit"${accountBusy ? ' disabled' : ''}>${accountBusy ? 'Sending…' : 'Email me a code'}</button></form></section>`;
+  }
+  function initAccount() {
+    if (!cloud) return;
+    cloud.auth.getSession().then(({ data }) => {
+      if (data?.session && location.hash.includes('access_token')) history.replaceState({}, document.title, location.pathname);
+      const user = data?.session?.user || null;
+      if (user && user.id === cloudUser?.id) return;
+      cloudUser = user;
+      if (cloudUser) syncNow(); else if (state.activeTab === 'profile') renderAccountOnly();
+    }).catch(() => {});
+    cloud.auth.onAuthStateChange((event, session) => {
+      const next = session?.user || null;
+      if ((next?.id || '') === (cloudUser?.id || '')) return;
+      cloudUser = next;
+      if (next && event === 'SIGNED_IN') { accountDraft = { stage: 'email', email: '' }; showToast('Signed in. Bringing your entries together…'); syncNow(); }
+      if (state.activeTab === 'profile') renderAccountOnly();
+    });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(300); else if (syncTimer) { clearTimeout(syncTimer); syncNow(); } });
+    window.addEventListener('online', () => scheduleSync(300));
+    window.addEventListener('offline', () => { syncStatus = 'offline'; renderAccountOnly(); });
+    document.addEventListener('focusout', () => setTimeout(() => { if (renderWhenIdle && !isTyping()) { renderWhenIdle = false; render(); } }, 0));
   }
 
   function assetDb() {
@@ -798,6 +1351,7 @@
   async function getAsset(key) {
     if (!key) return null;
     if (assetUrls.has(key)) return assetUrls.get(key);
+    if (SAMPLE_SCENES[key]) { const url = samplePhotoUrl(key); assetUrls.set(key, url); return url; }
     const db = await assetDb();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(ASSET_STORE, 'readonly'); const request = tx.objectStore(ASSET_STORE).get(key);
@@ -903,7 +1457,7 @@
         updateDay(record => { if (!record.songs.some(song => song.id === track.id)) record.songs.push(track); });
         showToast('Song saved to this date.'); render(); break;
       }
-      case 'explore-page': explorePage = button.dataset.page; render(); if (explorePage === 'listening') loadRecentTracks(); break;
+      case 'explore-page': explorePage = button.dataset.page; render(); if (explorePage === 'listening' && !sampleMode) loadRecentTracks(); break;
       case 'refresh-recent-music': loadRecentTracks(); break;
       case 'hobby-category': hobbyCategory = HOBBY_CATEGORIES.includes(button.dataset.category) ? button.dataset.category : 'All'; render(); break;
       case 'save-hobby': {
@@ -929,6 +1483,19 @@
       case 'remove-memory': state.memories = state.memories.filter(item => item.id !== button.dataset.id); save(); render(); break;
       case 'open-install-help': $('#install-help')?.classList.toggle('hidden'); break;
       case 'install-app': installApp(); break;
+      case 'sample-on': setSampleMode(true); break;
+      case 'sample-off': setSampleMode(false); break;
+      case 'sample-reset': try { localStorage.setItem(SAMPLE_STORAGE_KEY, JSON.stringify(buildSampleState())); } catch { /* storage full */ } location.reload(); break;
+      case 'backup-reminder-later': try { localStorage.setItem(BACKUP_SNOOZE_KEY, today); } catch { /* ignore */ } render(); break;
+      case 'backup-open': navigate('profile', { keepDate: true }); $('#backup-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
+      case 'restore-choose': { const input = $('#restore-input'); if (input) { input.value = ''; input.click(); } break; }
+      case 'restore-cancel': restoreDraft = null; render(); break;
+      case 'account-sync': syncNow(); break;
+      case 'account-sign-out': signOut(false); break;
+      case 'account-confirm-clear': accountDraft = { stage: 'confirm-clear', email: '' }; renderAccountOnly(); break;
+      case 'account-sign-out-clear': signOut(true); break;
+      case 'account-cancel': accountDraft = { stage: 'email', email: accountDraft.stage === 'code' ? '' : accountDraft.email }; renderAccountOnly(); break;
+      case 'account-resend': sendSignInCode(accountDraft.email); break;
       case 'save-spotify-client': {
         const field = $('#spotify-client-id'); if (field) updateProfile('spotifyClientId', field.value.trim()); showToast('Spotify details saved on this device.'); render(); break;
       }
@@ -942,6 +1509,11 @@
     event.preventDefault();
     const formType = form.dataset.form; const data = new FormData(form); const value = name => String(data.get(name) || '').trim();
     if (handleGoalForm(formType, value, event.submitter)) return;
+    if (formType === 'backup-download') { await downloadBackup(data.get('photos') === 'on', String(data.get('password') || ''), String(data.get('password2') || '')); return; }
+    if (formType === 'restore-password') { await openBackupWithPassword(String(data.get('password') || '')); return; }
+    if (formType === 'account-email') { await sendSignInCode(value('email').toLowerCase()); return; }
+    if (formType === 'account-code') { await verifySignInCode(value('code')); return; }
+    if (formType === 'restore-apply') { await applyRestore(value('how') === 'replace' ? 'replace' : 'merge'); return; }
     switch (formType) {
       case 'custom-feeling': if (value('feeling')) { updateDay(record => { record.feeling = value('feeling'); }); render(); showToast('Feeling saved.'); } break;
       case 'custom-energy': if (value('energy')) { updateDay(record => { record.energy = value('energy'); }); render(); showToast('Energy saved.'); } break;
@@ -1013,7 +1585,7 @@
         state.memories.unshift({ id: id(), date: today, note, caption, photoId: memoryDraftPhotoId });
         memoryDraftPhotoId = null; save(); render(); showToast('Memory added to your jar.'); break;
       }
-      case 'spotify-search': await searchSpotify(value('query')); break;
+      case 'spotify-search': if (sampleMode) { showToast('Song search is off in sample mode.'); break; } await searchSpotify(value('query')); break;
       default: break;
     }
   }
@@ -1046,6 +1618,8 @@
   function onChange(event) {
     const target = event.target;
     if (target.id === 'upload-input') { onUpload(event); return; }
+    if (target.id === 'restore-input') { readBackupFile(target.files?.[0]); return; }
+    if (target.dataset.sectionToggle) { state.profile.sections = { ...state.profile.sections, [target.dataset.sectionToggle]: target.checked }; save(); showToast(target.checked ? 'Section switched on.' : 'Section hidden. Your entries are kept.'); return; }
     if (target.dataset.milestone) { onMilestoneToggle(target); return; }
     if (target.dataset.designerCheck) {
       const current = new Set(state.designerPlan?.weekOne || []);
@@ -1157,7 +1731,7 @@
   }
   function init() {
     if (!state.selectedDate) state.selectedDate = today;
-    initEvents(); initPwa(); render();
+    initEvents(); initPwa(); render(); initAccount();
     finishSpotifyAuth();
   }
 
