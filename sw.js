@@ -1,4 +1,4 @@
-const CACHE_NAME = 'full-of-life-v30';
+const CACHE_NAME = 'full-of-life-v31';
 const APP_SHELL = ['./', './index.html', './styles.css', './app.js', './stickers.js', './manifest.webmanifest', './icon.svg', './pixel-avatar.png', './vendor/supabase.js?v=2.120.0', './supabase-config.js?v=2'];
 self.addEventListener('install', event => {
   // cache: 'reload' skips the browser's HTTP cache, so a new version never stores old files.

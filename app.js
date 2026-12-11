@@ -1377,6 +1377,8 @@
       try { const url = await getAsset(image.dataset.asset); if (url) image.src = url; }
       catch { image.alt = 'Saved photo could not be opened on this device'; }
     }));
+    // The photo in the top corner is not part of the page, so load it here too.
+    if (state.profile.photoId) await getAsset(state.profile.photoId).catch(() => null);
     updateAvatar();
     const avatar = $('#profile-avatar');
     if (avatar && state.profile.photoId && assetUrls.has(state.profile.photoId)) avatar.innerHTML = `<img alt="" src="${assetUrls.get(state.profile.photoId)}">`;
