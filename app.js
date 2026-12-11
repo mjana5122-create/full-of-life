@@ -517,7 +517,7 @@
     const datedMemories = state.memories.filter(item => item.date === date);
     const datedAnswers = state.savedAnswers.filter(item => item.date === date);
     const markers = [];
-    if ((record && (record.journal || record.feeling || record.energy || (record.songs || []).length)) || datedMemories.some(item => item.note) || datedAnswers.length) markers.push('journal');
+    if ((record && (record.journal || record.feeling || record.energy || (record.songs || []).length)) || datedMemories.some(item => item.note) || datedAnswers.length || (state.reflections || []).some(item => item.date === date)) markers.push('journal');
     if ((record && (record.photos || []).length) || datedMemories.some(item => item.photoId)) markers.push('photo');
     if (state.periods[date]?.length) markers.push('period');
     return markers;
@@ -528,7 +528,8 @@
     const datedMemories = state.memories.filter(item => item.date === date);
     const datedAnswers = state.savedAnswers.filter(item => item.date === date);
     const datedGoalUpdates = state.goals.flatMap(goal => (goal.updates || []).filter(update => update.date === date).map(update => ({ title: goal.title, note: update.note })));
-    const hasInfo = (record && (record.kind || record.feeling || record.energy || record.journal || record.activities?.some(item => item.status !== 'pending') || record.tasks?.length || record.songs?.length || record.photos?.length)) || datedMemories.length || datedAnswers.length || datedGoalUpdates.length;
+    const datedTalks = (state.reflections || []).filter(item => item.date === date);
+    const hasInfo = datedTalks.length || (record && (record.kind || record.feeling || record.energy || record.journal || record.activities?.some(item => item.status !== 'pending') || record.tasks?.length || record.songs?.length || record.photos?.length)) || datedMemories.length || datedAnswers.length || datedGoalUpdates.length;
     let summary = '';
     if (record?.kind) summary += `<div class="record-line"><strong>Day type</strong>${esc(record.kind === 'both' ? 'Work and college' : record.kind === 'off' ? 'Day off' : record.kind)}</div>`;
     if (record?.feeling || record?.energy) summary += `<div class="record-line"><strong>Check-in</strong>${[record.feeling, record.energy].filter(Boolean).map(esc).join(' · ')}</div>`;
@@ -541,6 +542,7 @@
     if (datedGoalUpdates.length) summary += `<div class="record-line"><strong>Goal updates</strong>${datedGoalUpdates.map(item => `${esc(item.title)}: ${esc(item.note)}`).join('<br>')}</div>`;
     if (datedMemories.length) summary += `<div class="record-line"><strong>Memory Jar</strong>${datedMemories.map(item => esc(item.note || item.caption || 'Photo memory')).join('<br>')}</div>`;
     if (datedAnswers.length) summary += `<div class="record-line"><strong>Saved question answers</strong>${datedAnswers.map(item => esc(`${item.prompt}: ${item.answer}`)).join('<br>')}</div>`;
+    if (datedTalks.length) summary += `<div class="record-line"><strong>You talked this through</strong>${datedTalks.map(talk => `<em>${talk.kind === 'hard' ? 'Something hard' : 'A good moment'}</em>${(talk.prompts || []).map((prompt, index) => talk.answers?.[index] ? `<br><b>${esc(prompt)}</b><br>${esc(talk.answers[index])}` : '').join('')}`).join('<br><br>')}</div>`;
     if (period.length) summary += `<div class="record-line"><strong>Period log</strong>${period.map(value => value === 'start' ? 'Start date' : 'End date').join(' and ')}</div>`;
     return `<section class="card date-details"><p class="eyebrow">Selected date</p><h2>${esc(formatDate(date,{weekday:'long',month:'long',day:'numeric',year:'numeric'}))}</h2><p>${hasInfo || period.length ? 'Here is what you saved for this date.' : 'Nothing saved for this date yet.'}</p>${summary || ''}<div class="button-row" style="margin-top:12px"><button type="button" class="button-secondary button-small" data-action="open-day-from-calendar">Open this day in Today</button><button type="button" class="button-quiet button-small" data-action="open-journal">Open journal</button></div>
       <div class="divider"></div><p class="field-label">Period dates</p><p class="field-hint">Choose a start or end date. You can remove a mark from this date.</p><div class="period-controls"><button type="button" class="pill period-button${selectedClass('start',period[0])}" data-action="period-mark" data-period="start">Period start</button><button type="button" class="pill period-button${selectedClass('end',period[0])}" data-action="period-mark" data-period="end">Period end</button>${period.length ? '<button type="button" class="button-quiet button-small" data-action="period-clear">Remove mark</button>' : ''}</div></section>`;
