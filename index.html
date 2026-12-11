@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f0e9">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Full of Life">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="description" content="A gentle, personal space to notice, plan, and remember a life full of meaning.">
   <title>Full of Life</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -13,11 +17,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Pixelify+Sans:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css?v=23">
+  <link rel="stylesheet" href="styles.css?v=24">
   <script src="stickers.js?v=6" defer></script>
   <script src="vendor/supabase.js?v=2.120.0" defer></script>
   <script src="supabase-config.js?v=2" defer></script>
   <script src="app.js?v=17" defer></script>
+  <script src="ios-install.js?v=1" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -34,6 +39,18 @@
         </button>
       </div>
     </header>
+
+    <section id="ios-install" class="ios-install" hidden aria-labelledby="ios-install-title">
+      <div class="ios-install-text">
+        <h2 id="ios-install-title">Keep Full of Life on your home screen</h2>
+        <ol>
+          <li>Tap the Share button, the square with an arrow. On newer iPhones it sits inside the <b>&middot;&middot;&middot;</b> menu.</li>
+          <li>Choose <b>Add to Home Screen</b>. Scroll down the list if you don't see it.</li>
+          <li>Tap <b>Add</b>, then open Full of Life from your home screen and sign in there.</li>
+        </ol>
+      </div>
+      <button type="button" class="ios-install-close" data-ios-install-close>Maybe later</button>
+    </section>
 
     <main id="main-content" tabindex="-1" aria-live="polite"></main>
 
